@@ -120,6 +120,8 @@ internal sealed class Front(Controller controller, TrayIcon tray, IntPtr owner) 
         {
             AnchorChosen = ChooseAnchor,
             AlignChosen = align => Change(c => c with { Align = align }),
+            AutoSizeChosen = ChooseAutoSize,
+            NewRequested = NewGklet,
             ReloadRequested = controller.Reload,
             // the editor would sit behind the veil, and changes are not picked up while editing
             EditConfigRequested = () => { StopEditing(); controller.OpenConfig(); },
@@ -175,6 +177,20 @@ internal sealed class Front(Controller controller, TrayIcon tray, IntPtr owner) 
         X = anchor.Column == 1 ? 0 : Gklet.Margin,
         Y = anchor.Row == 1 ? 0 : Gklet.Margin,
     });
+
+    private void ChooseAutoSize(bool on)
+    {
+        if (_selected == null) return;
+        var (width, height) = _selected.Size; // switched off: stays as large as it is now
+        Change(c => on ? c with { AutoSize = true } : c with { AutoSize = false, Width = width, Height = height });
+    }
+
+    /// <summary>Opens the dialog; the new Gklet is then selected, ready to be moved.</summary>
+    private void NewGklet()
+    {
+        var dialog = new NewGkletWindow(controller) { Owner = _panel };
+        if (dialog.ShowDialog() == true) Select(controller.Gklets.LastOrDefault());
+    }
 
     private void Change(Func<GkletConfig, GkletConfig> change)
     {

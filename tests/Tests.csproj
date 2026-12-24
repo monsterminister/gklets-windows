@@ -7,7 +7,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/Config.cs;../src/Anchor.cs;../src/ConfigPatcher.cs;../src/HotKeySpec.cs" LinkBase="src" />
+    <Compile Include="../src/Config.cs;../src/Anchor.cs;../src/ConfigPatcher.cs;../src/HotKeySpec.cs;../src/AnsiText.cs;../src/Template.cs" LinkBase="src" />
     <EmbeddedResource Include="../Defaults/config.json" LogicalName="config.json" />
+    <None Include="../Defaults/**" LinkBase="Defaults" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

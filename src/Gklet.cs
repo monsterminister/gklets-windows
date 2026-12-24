@@ -22,6 +22,7 @@ internal sealed class Gklet : IDisposable
     private IntPtr _hwnd;
     private CompositionSurface? _surface;
     private string _text;
+    private Picture? _picture;
     private bool _running, _disposed;
     private (PixelRect Rect, int Dpi) _placed;
 
@@ -47,7 +48,7 @@ internal sealed class Gklet : IDisposable
         _shell = shell;
         _text = fixedText ?? "…";
         Ensure("start");
-        if (fixedText != null || string.IsNullOrWhiteSpace(config.Command)) return;
+        if (fixedText != null || string.IsNullOrWhiteSpace(Source)) return;
 
         Refresh();
         if (config.Interval <= 0) return;
@@ -55,6 +56,13 @@ internal sealed class Gklet : IDisposable
         _timer.Tick += (_, _) => Refresh();
         _timer.Start();
     }
+
+    /// <summary>The command, or path or address of the picture.</summary>
+    private string? Source => Config.IsImage ? Config.Path : Config.Command;
+
+    /// <summary>The current size, in the units of the config.</summary>
+    public (double Width, double Height) Size =>
+        (Math.Round(_placed.Rect.Width * 96.0 / _placed.Dpi), Math.Round(_placed.Rect.Height * 96.0 / _placed.Dpi));
 
     /// <summary>Takes over changed position, size or alignment.</summary>
     public void Update(GkletConfig config)
@@ -66,19 +74,24 @@ internal sealed class Gklet : IDisposable
 
     public async void Refresh()
     {
-        if (_running || _disposed || string.IsNullOrWhiteSpace(Config.Command)) return; // or the last run is not finished yet
+        if (_running || _disposed || Source is not { } source || string.IsNullOrWhiteSpace(source)) return; // or the last run is not finished yet
         _running = true;
         var started = Environment.TickCount64;
         var timeout = TimeSpan.FromSeconds(Math.Min(Config.Timeout, 86400));
-        var output = await Task.Run(() => _shell.RunAsync(Config.Command!, timeout));
+        var (text, picture) = (_text, _picture);
+        if (Config.IsImage)
+        {
+            try { picture = await Picture.LoadAsync(source, timeout); }
+            catch (Exception e) { text = $"⚠ {Picture.Reason(e)}"; } // only visible if there is no older picture
+        }
+        else text = AnsiText.Clean(await Task.Run(() => _shell.RunAsync(source, timeout)));
         _running = false;
         if (_disposed) return;
 
-        var text = TextRenderer.Clean(output);
-        Log.Write($"{Name}: {Environment.TickCount64 - started} ms, \"{text.ReplaceLineEndings("|")}\"");
-        if (text == _text) return;
-        _text = text;
-        Draw();
+        Log.Write($"{Name}: {Environment.TickCount64 - started} ms, \"{(text == _text && Config.IsImage ? picture?.Hash : text.ReplaceLineEndings("|"))}\"");
+        if (text == _text && picture?.Hash == _picture?.Hash) return;
+        (_text, _picture) = (text, picture);
+        if (!Place("output")) Draw();
     }
 
     // ── On the desktop ──
@@ -113,12 +126,20 @@ internal sealed class Gklet : IDisposable
         return displays[config.Screen >= 0 && config.Screen < displays.Count ? config.Screen : 0]; // not connected: main display
     }
 
-    private void Place(string reason)
+    /// <summary>Returns true if position or size changed; then the Gklet has been drawn, too.</summary>
+    private bool Place(string reason)
     {
-        if (_drag != null || _layer == null || DisplayOf(Config) is not { } display) return;
+        if (_drag != null || _layer == null || DisplayOf(Config) is not { } display) return false;
         AnchorPoint.TryParse(Config.Anchor, out var anchor);
-        var rect = anchor.Place(Config.X, Config.Y, Config.Width, Config.Height, display.Dpi / 96.0, display.Work);
-        if ((rect, display.Dpi) == _placed) return;
+        var scale = display.Dpi / 96.0;
+        var (width, height) = (Config.Width, Config.Height);
+        if (Config.FitsOutput)
+        {
+            var needed = TextRenderer.Measure(Config, _text);
+            (width, height) = (Math.Ceiling(needed.Width * scale) / scale, Math.Ceiling(needed.Height * scale) / scale); // whole pixels
+        }
+        var rect = anchor.Place(Config.X, Config.Y, width, height, scale, display.Work);
+        if ((rect, display.Dpi) == _placed) return false;
 
         _placed = (rect, display.Dpi);
         _front?.Move(rect);
@@ -128,6 +149,7 @@ internal sealed class Gklet : IDisposable
         var ok = Native.SetWindowPos(_hwnd, _layer.InsertAfter, point.X, point.Y, rect.Width, rect.Height,
             Native.SWP_NOACTIVATE | (_front == null ? Native.SWP_SHOWWINDOW : 0));
         Log.Write($"{Name}: {reason}: placed at {rect.X},{rect.Y} {rect.Width}x{rect.Height}, dpi={display.Dpi}, ok={ok}, holds={_layer.Holds(_hwnd)}");
+        return true;
     }
 
     private void Draw()
@@ -135,7 +157,7 @@ internal sealed class Gklet : IDisposable
         var (rect, dpi) = _placed;
         if (rect.Width == 0) return;
         if (Native.IsWindow(_hwnd))
-            CompositionSurface.Update(ref _surface, _hwnd, TextRenderer.Draw(Config, _text, rect.Width, rect.Height, dpi), rect.Width, rect.Height);
+            CompositionSurface.Update(ref _surface, _hwnd, TextRenderer.Draw(Config, _text, _picture, rect.Width, rect.Height, dpi), rect.Width, rect.Height);
         DrawFront();
     }
 
@@ -143,7 +165,7 @@ internal sealed class Gklet : IDisposable
     {
         if (_front is not { } front) return;
         var r = front.Rect;
-        front.Show(TextRenderer.Draw(Config, _text, r.Width, r.Height, _placed.Dpi, _editing ? Name : null, _selected), r.Width, r.Height);
+        front.Show(TextRenderer.Draw(Config, _text, _picture, r.Width, r.Height, _placed.Dpi, _editing ? Name : null, _selected), r.Width, r.Height);
     }
 
     /// <summary>After the graphics device was replaced, everything has to be drawn again.</summary>
@@ -192,6 +214,7 @@ internal sealed class Gklet : IDisposable
 
     private bool OnGrip()
     {
+        if (Config.FitsOutput) return false;
         if (_drag is { } drag) return drag.Resize;
         Native.GetCursorPos(out var mouse);
         var grip = TextRenderer.Grip * _placed.Dpi / 96;
@@ -229,7 +252,7 @@ internal sealed class Gklet : IDisposable
         if (_drag is not { } drag || _front == null) return;
         _drag = null;
         var rect = _front.Rect;
-        if (rect == drag.Rect) return;
+        if (rect == drag.Rect) { Place("clicked"); return; } // the output may have changed in the meantime
 
         // the display that contains the center, and the nearest anchor on it
         var displays = Native.Displays();
@@ -243,10 +266,11 @@ internal sealed class Gklet : IDisposable
         var oldScale = _placed.Dpi / 96.0;
         if (drag.Resize) config = config with { Width = Math.Round(rect.Width / oldScale), Height = Math.Round(rect.Height / oldScale) };
         var scale = display.Dpi / 96.0; // the same size on a display with another scaling
-        rect = rect with { Width = (int)Math.Round(config.Width * scale), Height = (int)Math.Round(config.Height * scale) };
+        var (width, height) = config.FitsOutput ? (rect.Width / oldScale, rect.Height / oldScale) : (config.Width, config.Height);
+        rect = rect with { Width = (int)Math.Round(width * scale), Height = (int)Math.Round(height * scale) };
         var anchor = AnchorPoint.Nearest(rect, display.Work);
         var (x, y) = anchor.Offsets(rect, scale, display.Work);
-        rect = anchor.Place(x, y, config.Width, config.Height, scale, display.Work); // keeps it on the display
+        rect = anchor.Place(x, y, width, height, scale, display.Work); // keeps it on the display
         (x, y) = anchor.Offsets(rect, scale, display.Work);
         Moved?.Invoke(this, config with { Anchor = anchor.Name, X = x, Y = y, Screen = screen });
     }

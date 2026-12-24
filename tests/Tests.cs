@@ -103,6 +103,51 @@ using (var reader = new StreamReader(typeof(AppConfig).Assembly.GetManifestResou
     Equal("default config: comments", original.Split("//").Length, changed.Split("//").Length);
 }
 
+string Added(string text, string gklet, string? comment = null)
+{
+    var p = new ConfigPatcher(text);
+    return p.Append(gklet, comment) ? p.Text : "refused";
+}
+Equal("append", "{\"gklets\": [\n  {\"x\":1},\n  // new\n  {\n    \"x\":2\n  }  // c\n]}", Added("{\"gklets\": [\n  {\"x\":1}  // c\n]}", "{\n  \"x\":2\n}", "new"));
+Equal("append, trailing comma, CRLF", "{\"gklets\": [\r\n  {\"x\":1},\r\n  {\"x\":2},\r\n]}", Added("{\"gklets\": [\r\n  {\"x\":1},\r\n]}", "{\"x\":2}"));
+Equal("append to empty list", "{\"gklets\": [\n    {\"x\":2}\n  ]}", Added("{\"gklets\": []}", "{\"x\":2}"));
+Equal("append without list", "refused", Added("{}", "{}"));
+Equal("readable strings", "\"'a' & \\\"ü\\\" <>\"", ConfigPatcher.String("'a' & \"ü\" <>"));
+
+// ── Templates ──
+using (var reader = new StreamReader(typeof(AppConfig).Assembly.GetManifestResourceStream("config.json")!))
+{
+    var original = reader.ReadToEnd();
+    var templates = Template.ParseAll(original);
+    Equal("templates: all entries", original.Split("// ── Gklet: ").Length - 1 - 1, templates.Count); // one more in the explanation
+    Equal("templates: every one has a source", true, templates.All(t => t.Source.Length > 0 && t.Summary.Length > 0));
+    foreach (var t in templates)
+    {
+        var p = new ConfigPatcher(original);
+        var ok = p.Append(t.Text, t.Comment) && p.Set(4, "x", "7");
+        var g = AppConfig.Parse(p.Text).Gklets;
+        Equal($"template {t.Name}: added", (5, AppConfig.Key(t.Config with { X = 7 })), (g.Count, AppConfig.Key(g[^1])));
+        Equal($"template {t.Name}: is a template again", templates.Count + 1, Template.ParseAll(p.Text).Count);
+    }
+    foreach (var name in System.Text.RegularExpressions.Regex.Matches(original, @"\{\{FOLDER\}\}\\\\([\w-]+)\\\\([\w.-]+)").Select(m => m.Groups[1] + "/" + m.Groups[2]).Distinct())
+        Equal($"default file {name}", true, File.Exists(Path.Combine(AppContext.BaseDirectory, "Defaults", name)));
+}
+foreach (var script in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Defaults", "scripts")))
+    Equal($"{Path.GetFileName(script)}: byte order mark", true, File.ReadAllBytes(script).AsSpan().StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }));
+Equal("unknown type", true, Error($"{{ \"gklets\": [ {{ \"type\": \"web\", {Box} }} ] }}").Contains("shell, image"));
+
+// ── ANSI colors ──
+string Runs(string text) => string.Join("/", AnsiText.Parse(text).Select(l => string.Join("|", l.Select(r =>
+    r.Text + (r.Style.Fore is { } f ? $" f{f:X6}" : "") + (r.Style.Back is { } b ? $" b{b:X6}" : "") + (r.Style.Bold ? " bold" : "") + (r.Style.Dim ? " dim" : "") + (r.Style.Inverse ? " inv" : "")))));
+Equal("no codes", "a//b", Runs("a\n\nb"));
+Equal("color and reset", "x|red fFF5F57|y", Runs("x\e[31mred\e[0my"));
+Equal("style goes on in the next line", "a bold/b bold|c", Runs("\e[1ma\nb\e[mc"));
+Equal("several codes", "a f3A3A3A bFFE066", Runs("\e[30;103ma"));
+Equal("256 colors and RGB", "a fFF0000|b f010203 b080808", Runs("\e[38;5;196ma\e[38;2;1;2;3;48;5;232mb"));
+Equal("incomplete codes", "a|b dim", Runs("\e[38;5ma\e[2mb"));
+Equal("inverse on and off", "a inv|b", Runs("\e[7ma\e[27mb"));
+Equal("clean: other codes, spaces, empty lines", "\e[32ma\e[0m\nb", AnsiText.Clean("\r\n\e[2J\e[32ma\e[0m  \r\nb\e[K\r\n\r\n"));
+
 // ── Keyboard shortcuts ──
 Equal("shortcut", new HotKeySpec(11, 0x20, "Ctrl+Alt+Win+Space"), HotKeySpec.Parse("ctrl+alt+win+space"));
 Equal("shortcut with Mac names", new HotKeySpec(11, 0x20, "Ctrl+Alt+Win+Space"), HotKeySpec.Parse("Ctrl + opt + cmd + Space"));

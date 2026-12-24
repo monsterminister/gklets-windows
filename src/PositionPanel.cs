@@ -17,10 +17,12 @@ internal sealed class PositionPanel : Window
 
     private readonly TextBlock _name = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly List<ToggleButton> _anchors = [], _aligns = [];
+    private readonly CheckBox _autoSize = new() { Content = "Size follows output", Margin = new Thickness(2, 8, 0, 0) };
 
     public Action<AnchorPoint>? AnchorChosen;
     public Action<string>? AlignChosen;
-    public Action? ReloadRequested, EditConfigRequested, Done;
+    public Action<bool>? AutoSizeChosen;
+    public Action? NewRequested, ReloadRequested, EditConfigRequested, Done;
 
     public PositionPanel()
     {
@@ -57,11 +59,15 @@ internal sealed class PositionPanel : Window
         stack.Children.Add(anchors);
         stack.Children.Add(Caption("Text alignment"));
         stack.Children.Add(aligns);
+        _autoSize.Click += (_, _) => AutoSizeChosen?.Invoke(_autoSize.IsChecked == true);
+        ToolTipService.SetShowOnDisabled(_autoSize, true);
+        stack.Children.Add(_autoSize);
         stack.Children.Add(new TextBlock
         {
             Text = "Click a Gklet, then choose a position. Drag to fine-tune, drag its lower right corner to resize. Esc ends edit mode.",
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Opacity = 0.7, Margin = new Thickness(2, 12, 2, 6),
         });
+        stack.Children.Add(Command("New Gklet …", null, () => NewRequested?.Invoke()));
         stack.Children.Add(Command("Reload Gklets", "Reloads config.json and runs every Gklet again", () => ReloadRequested?.Invoke()));
         stack.Children.Add(Command("Edit config.json …", null, () => EditConfigRequested?.Invoke()));
         stack.Children.Add(Command("Done", null, () => Done?.Invoke()));
@@ -97,6 +103,10 @@ internal sealed class PositionPanel : Window
             _aligns[i].IsEnabled = gklet != null;
             _aligns[i].IsChecked = gklet != null && i == align;
         }
+        _autoSize.IsEnabled = gklet is { Config.IsImage: false };
+        _autoSize.IsChecked = gklet?.Config.FitsOutput ?? false;
+        _autoSize.ToolTip = gklet?.Config.IsImage == true ? "Pictures keep the size you give them."
+            : "The Gklet grows and shrinks with its output. Its anchored edge stays in place.";
     }
 
     private static TextBlock Caption(string text) => new() { Text = text, FontSize = 12, Opacity = 0.8, Margin = new Thickness(2, 12, 0, 0) };

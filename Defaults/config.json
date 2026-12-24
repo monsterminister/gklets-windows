@@ -46,9 +46,18 @@
   // ── Gklets ──
   //
   //  Each entry between { and } is one Gklet; entries are separated by commas.
-  //  To turn a Gklet off, untick it in the menu or set "enabled": false.
+  //  Every entry starts with a "// ── Gklet: name – description" line.
   //
-  //  The smallest possible entry:
+  //  Turn a Gklet off:  untick it in the menu, or set "enabled": false.
+  //  Turn one of the examples at the end of the list on: remove the "// " in
+  //                     front of its lines and of the comma line above it.
+  //
+  //  Add a new Gklet
+  //    Easiest: edit mode (right-click the Gklets icon → "Edit Mode") and click
+  //    "New Gklet …" in the panel. It offers all examples of this file, tries
+  //    the command and writes the entry for you.
+  //    By hand: copy an entry and paste it before the closing "]", with a comma
+  //    between it and the entry above. The smallest possible entry:
   //    { "name": "host", "command": "hostname", "interval": 0,
   //      "anchor": "center", "x": 0, "y": 0, "width": 300, "height": 30 }
   //
@@ -56,10 +65,14 @@
   //
   //  What it shows
   //    name          name of the Gklet
-  //    command       PowerShell command; its output is shown
+  //    type          "shell" (default): shows the output of "command"
+  //                  "image": shows the picture from "path"
+  //    command       PowerShell command; its output is shown, ANSI colors work
+  //    path          picture file or web address (URL), for type "image"
   //    interval      seconds between refreshes, 0 = only once         (default 10)
+  //                  – web pictures are fetched fresh each time
   //    timeout       seconds before a slow command is stopped          (default 10)
-  //    enabled       false = switched off
+  //    enabled       false = switched off (also from the menu)
   //
   //  Where it sits – easiest to set with the mouse in edit mode
   //    anchor        the screen point it sticks to: topLeft, top, topRight, left,
@@ -67,6 +80,10 @@
   //    x, y          distance from the anchor's edges (for the middle: offset from
   //                  the center); the taskbar is left out
   //    width, height size; all measures follow the scaling set in Windows
+  //    autoSize      true = the size follows the output: the Gklet grows and
+  //                  shrinks with it, its anchored edge stays in place (in edit
+  //                  mode: tick "Size follows output"); width and height are
+  //                  then only used when you turn it off again
   //    screen        display number, 0 = main display, then from left to right
   //
   //  How it looks
@@ -78,7 +95,7 @@
   //    background    background color, same format              (default transparent)
   //    align         text alignment: "left", "center", "right"
   //    shadow        true = soft shadow behind the text
-  //    cornerRadius  rounded corners
+  //    cornerRadius  rounded corners (also clips pictures)
   //    padding       inner margin
   //    lineStyles    a style per output line, e.g.
   //                  [{ "fontSize": 96 }, { "fontSize": 22, "color": "#FFFFFFCC" }]
@@ -86,69 +103,268 @@
   //                  spaceBefore (extra space above the line); the last repeats
   //
   "gklets": [
-    // ── Gklet: clock – time and date
+    // ── Gklet: clock & weather – time, date and weather (scripts clock.ps1 and weather.ps1)
     {
-      "name": "clock",
-      "command": "Get-Date -Format 'HH:mm'; Get-Date -Format 'dddd, d. MMMM yyyy'",
+      "name": "clock & weather",
+      "command": "& \"{{FOLDER}}\\scripts\\clock.ps1\"",
       "interval": 5,
+      "timeout": 15,
       "anchor": "top",
       "x": 0,
       "y": 10,
       "width": 640,
-      "height": 180,
+      "height": 230,
       "font": "system",
       "color": "#FFFFFFEE",
       "align": "center",
       "shadow": true,
-      "lineStyles": [   // one style per output line: time, date
+      "lineStyles": [   // one style per output line: time, date, weather, weather details
         { "fontSize": 96, "fontWeight": "thin" },
-        { "fontSize": 22, "fontWeight": "light", "color": "#FFFFFFCC" }
+        { "fontSize": 22, "fontWeight": "light", "color": "#FFFFFFCC" },
+        { "fontSize": 18, "fontWeight": "regular", "spaceBefore": 10 },
+        { "fontSize": 13, "fontWeight": "regular", "color": "#FFFFFFAA" }
       ]
     },
-    // ── Gklet: system – computer, memory and uptime
+    // ── Gklet: calendar – month calendar with today highlighted (script calendar.ps1)
     {
-      "name": "system",
-      "command": "$o = Get-CimInstance Win32_OperatingSystem; $up = (Get-Date) - $o.LastBootUpTime; \"$env:COMPUTERNAME\"; 'Memory  {0:n1} of {1:n1} GB free' -f ($o.FreePhysicalMemory / 1MB), ($o.TotalVisibleMemorySize / 1MB); 'Uptime  {0} d {1} h {2} min' -f $up.Days, $up.Hours, $up.Minutes",
-      "interval": 10,
+      "name": "calendar",
+      "command": "& \"{{FOLDER}}\\scripts\\calendar.ps1\"",
+      "interval": 600,
       "anchor": "topRight",
       "x": 24,
       "y": 24,
-      "width": 300,
-      "height": 80,
+      "width": 190,
+      "height": 160,
+      "autoSize": true,
+      "fontSize": 13,
       "color": "#FFFFFFCC",
       "background": "#00000055",
       "cornerRadius": 10,
       "padding": 10
     },
-    // ── Gklet: disks – free space on all local drives
+    // ── Gklet: top cpu – apps using the most CPU
     {
-      "name": "disks",
-      "command": "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { '{0}  {1,6:n0} of {2:n0} GB free' -f $_.DeviceID, ($_.FreeSpace / 1GB), ($_.Size / 1GB) }",
+      "name": "top cpu",
+      "command": "Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter \"Name<>'_Total' AND Name<>'Idle'\" | Group-Object { $_.Name -replace '#.*' } | ForEach-Object { [pscustomobject]@{ N = $_.Name; C = ($_.Group | Measure-Object PercentProcessorTime -Sum).Sum / $env:NUMBER_OF_PROCESSORS } } | Sort-Object C -Descending | Select-Object -First 7 | ForEach-Object { '{0,5:n1} %  {1}' -f $_.C, $_.N }",
+      "interval": 10,
+      "timeout": 20,   // the first run takes a while
+      "anchor": "topRight",
+      "x": 24,
+      "y": 210,
+      "width": 300,
+      "height": 140,
+      "fontSize": 12,
+      "color": "#FFFFFFCC",
+      "background": "#00000055",
+      "cornerRadius": 10,
+      "padding": 10
+    },
+    // ── Gklet: sysinfo – computer, network, memory, disk, battery and uptime (script sysinfo.ps1)
+    {
+      "name": "sysinfo",
+      "command": "& \"{{FOLDER}}\\scripts\\sysinfo.ps1\"",
       "interval": 60,
+      "timeout": 20,
       "anchor": "bottomRight",
       "x": 24,
       "y": 24,
-      "width": 300,
-      "height": 60,
-      "color": "#FFFFFFCC",
-      "background": "#00000055",
-      "cornerRadius": 10,
-      "padding": 10
-    },
-    // ── Gklet: top memory – apps using the most memory
-    {
-      "name": "top memory",
-      "command": "Get-Process | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ N = $_.Name; M = ($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB } } | Sort-Object M -Descending | Select-Object -First 6 | ForEach-Object { '{0,6:n0} MB  {1}' -f $_.M, $_.N }",
-      "interval": 10,
-      "anchor": "bottomLeft",
-      "x": 24,
-      "y": 24,
-      "width": 300,
-      "height": 125,
+      "width": 440,
+      "height": 290,
+      "autoSize": true,
+      "fontSize": 13,
       "color": "#FFFFFFCC",
       "background": "#00000055",
       "cornerRadius": 10,
       "padding": 10
     }
+    // ─────────────────────────────────────────────────────────────────────────
+    //  More Gklets to try – easiest with "New Gklet …" in edit mode. By hand:
+    //  remove the "// " in front of an entry's lines and of the comma line above.
+    // ─────────────────────────────────────────────────────────────────────────
+    // ,
+    // ── Gklet: world clock – the time in other cities (edit the list; "tzutil /l" shows all time zones)
+    // {
+    //   "name": "world clock",
+    //   "command": "([ordered]@{ 'Wien' = 'W. Europe Standard Time'; 'New York' = 'Eastern Standard Time'; 'Tokio' = 'Tokyo Standard Time'; 'Sydney' = 'AUS Eastern Standard Time' }).GetEnumerator() | ForEach-Object { '{0,-10} {1:HH:mm  ddd}' -f $_.Key, [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'UTC', $_.Value) }",
+    //   "interval": 30,
+    //   "anchor": "topLeft",
+    //   "x": 24,
+    //   "y": 24,
+    //   "width": 230,
+    //   "height": 96,
+    //   "autoSize": true,
+    //   "fontSize": 13,
+    //   "color": "#FFFFFFCC",
+    //   "background": "#00000055",
+    //   "cornerRadius": 10,
+    //   "padding": 10
+    // }
+    // ,
+    // ── Gklet: top memory – apps using the most memory
+    // {
+    //   "name": "top memory",
+    //   "command": "Get-Process | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ N = $_.Name; M = ($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB } } | Sort-Object M -Descending | Select-Object -First 6 | ForEach-Object { '{0,6:n0} MB  {1}' -f $_.M, $_.N }",
+    //   "interval": 10,
+    //   "anchor": "left",
+    //   "x": 24,
+    //   "y": 0,
+    //   "width": 300,
+    //   "height": 125,
+    //   "fontSize": 13,
+    //   "color": "#FFFFFFCC",
+    //   "background": "#00000055",
+    //   "cornerRadius": 10,
+    //   "padding": 10
+    // }
+    // ,
+    // ── Gklet: disks – free space on the internal and external drives
+    // {
+    //   "name": "disks",
+    //   "command": "[IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -in 'Fixed', 'Removable' } | ForEach-Object { '{0} {1,-14} {2,6:n0} of {3,6:n0} GB free' -f $_.Name.Substring(0, 2), $_.VolumeLabel, ($_.AvailableFreeSpace / 1GB), ($_.TotalSize / 1GB) }",
+    //   "interval": 60,
+    //   "anchor": "left",
+    //   "x": 24,
+    //   "y": -110,
+    //   "width": 380,
+    //   "height": 60,
+    //   "autoSize": true,   // one more line for every drive you plug in
+    //   "fontSize": 13,
+    //   "color": "#FFFFFFCC",
+    //   "background": "#00000055",
+    //   "cornerRadius": 10,
+    //   "padding": 10
+    // }
+    // ,
+    // ── Gklet: battery bar – green bar, red below 20 %
+    // {
+    //   "name": "battery bar",
+    //   "command": "$b = Get-CimInstance Win32_Battery | Select-Object -First 1; if (-not $b) { 'no battery'; return }; $p = [Math]::Min(100, $b.EstimatedChargeRemaining); $n = [int][Math]::Floor($p / 5); $e = [char]27; $c = if ($p -lt 20) { 31 } else { 32 }; $s = if ($b.BatteryStatus -eq 1) { 'discharging' } else { 'plugged in' }; \"$e[${c}m$('█' * $n)$e[2m$('░' * (20 - $n))$e[0m $p%  $s\"",
+    //   "interval": 60,
+    //   "anchor": "bottomLeft",
+    //   "x": 24,
+    //   "y": 24,
+    //   "width": 330,
+    //   "height": 24,
+    //   "fontSize": 13,
+    //   "color": "#FFFFFFCC",
+    //   "shadow": true
+    // }
+    // ,
+    // ── Gklet: online – is the internet reachable? (ping, green/red)
+    // {
+    //   "name": "online",
+    //   "command": "$e = [char]27; foreach ($h in '1.1.1.1', 'github.com') { $r = try { (New-Object Net.NetworkInformation.Ping).Send($h, 2000) } catch { }; if ($r.Status -eq 'Success') { \"$e[32m●$e[0m {0,-12} {1} ms\" -f $h, $r.RoundtripTime } else { \"$e[31m●$e[0m {0,-12} offline\" -f $h } }",
+    //   "interval": 30,
+    //   "timeout": 10,
+    //   "anchor": "bottomLeft",
+    //   "x": 24,
+    //   "y": 64,
+    //   "width": 230,
+    //   "height": 56,
+    //   "fontSize": 13,
+    //   "color": "#FFFFFFCC",
+    //   "background": "#00000055",
+    //   "cornerRadius": 10,
+    //   "padding": 10
+    // }
+    // ,
+    // ── Gklet: computer label – name and IP in big letters, handy on school/lab computers
+    // {
+    //   "name": "computer label",
+    //   "command": "$env:COMPUTERNAME; $i = [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' -and $_.GetIPProperties().GatewayAddresses } | Select-Object -First 1; if ($i) { ($i.GetIPProperties().UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1).Address.ToString() } else { 'no network' }",
+    //   "interval": 60,
+    //   "anchor": "bottom",
+    //   "x": 0,
+    //   "y": 24,
+    //   "width": 520,
+    //   "height": 80,
+    //   "font": "system",
+    //   "color": "#FFFFFFEE",
+    //   "align": "center",
+    //   "shadow": true,
+    //   "lineStyles": [
+    //     { "fontSize": 34, "fontWeight": "semibold" },
+    //     { "fontSize": 16, "fontWeight": "light", "color": "#FFFFFFAA" }
+    //   ]
+    // }
+    // ,
+    // ── Gklet: countdown – days until a date (set the date and the text)
+    // {
+    //   "name": "countdown",
+    //   "command": "\"$(((Get-Date '2027-07-03') - (Get-Date).Date).Days) days until summer break\"",
+    //   "interval": 3600,
+    //   "anchor": "top",
+    //   "x": 0,
+    //   "y": 250,
+    //   "width": 420,
+    //   "height": 26,
+    //   "font": "system",
+    //   "fontSize": 17,
+    //   "fontWeight": "light",
+    //   "color": "#FFFFFFCC",
+    //   "align": "center",
+    //   "shadow": true
+    // }
+    // ,
+    // ── Gklet: now playing – current song or video of any app (script now-playing.ps1)
+    // {
+    //   "name": "now playing",
+    //   "command": "& \"{{FOLDER}}\\scripts\\now-playing.ps1\"",
+    //   "interval": 5,
+    //   "anchor": "bottom",
+    //   "x": 0,
+    //   "y": 120,
+    //   "width": 520,
+    //   "height": 24,
+    //   "font": "system",
+    //   "fontSize": 15,
+    //   "color": "#FFFFFFCC",
+    //   "align": "center",
+    //   "shadow": true
+    // }
+    // ,
+    // ── Gklet: weather card – the wttr.in weather card as a picture (an image Gklet with a URL)
+    // {
+    //   "name": "weather card",
+    //   "type": "image",
+    //   "path": "https://wttr.in/Wien_0pq.png",
+    //   "interval": 1800,
+    //   "timeout": 20,
+    //   "anchor": "center",
+    //   "x": 0,
+    //   "y": 0,
+    //   "width": 360,
+    //   "height": 180
+    // }
+    // ,
+    // ── Gklet: picture – a picture file on the desktop; Gklets ships this sample (any PNG/JPEG path works)
+    // {
+    //   "name": "picture",
+    //   "type": "image",
+    //   "path": "{{FOLDER}}\\images\\mountains.jpg",
+    //   "interval": 0,
+    //   "anchor": "right",
+    //   "x": 24,
+    //   "y": 0,
+    //   "width": 300,
+    //   "height": 200,
+    //   "background": "#00000033",
+    //   "cornerRadius": 12
+    // }
+    // ,
+    // ── Gklet: earth – live view of the Earth from the NOAA weather satellite GOES-19, new every 10 minutes (public domain)
+    // {
+    //   "name": "earth",
+    //   "type": "image",
+    //   "path": "https://cdn.star.nesdis.noaa.gov/GOES19/ABI/FD/GEOCOLOR/678x678.jpg",
+    //   "interval": 600,
+    //   "timeout": 30,
+    //   "anchor": "left",
+    //   "x": 24,
+    //   "y": 0,
+    //   "width": 260,
+    //   "height": 260,
+    //   "cornerRadius": 130
+    // }
   ]
 }

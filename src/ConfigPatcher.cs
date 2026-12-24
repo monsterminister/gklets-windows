@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace Gklets;
@@ -46,8 +47,33 @@ internal sealed class ConfigPatcher(string text)
         return true;
     }
 
+    /// <summary>
+    /// Adds a Gklet, given as text from "{" to "}", at the end of the list; optionally with a comment
+    /// above it. The lines are indented like the existing entries. Returns false like Set.
+    /// </summary>
+    public bool Append(string gklet, string? comment = null)
+    {
+        if (Members(SkipTrivia(0)) is not { } top) return false;
+        var list = top.Items.FindLastIndex(m => m.Key == "gklets");
+        if (list < 0 || Elements(top.Items[list].ValueStart) is not { } elements) return false;
+
+        var newLine = Text.Contains("\r\n") ? "\r\n" : "\n";
+        var indent = newLine + (elements.Count > 0 ? Indentation(elements[0]) ?? "    " : "    ");
+        var lines = gklet.Split('\n').Select(l => l.TrimEnd('\r'));
+        var entry = indent + string.Join(indent, comment == null ? lines : lines.Prepend("// " + comment));
+
+        if (elements.Count == 0) { Text = Text.Insert(top.Items[list].ValueStart + 1, entry + newLine + "  "); return true; }
+        if (ValueEnd(elements[^1]) is not { } end) return false;
+        var next = SkipTrivia(end);
+        Text = next < Text.Length && Text[next] == ','
+            ? Text.Insert(next + 1, entry + ",") // keeps the trailing comma
+            : Text.Insert(end, "," + entry);
+        return true;
+    }
+
     public static string Number(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
-    public static string String(string value) => JsonSerializer.Serialize(value);
+    private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }; // ' stays '
+    public static string String(string value) => JsonSerializer.Serialize(value, Readable);
     public static string Bool(bool value) => value ? "true" : "false";
 
     // ── Structure ──

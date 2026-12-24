@@ -2,7 +2,7 @@
 
 Shell output on the Windows desktop, behind the icons – the Windows counterpart of [Gklets for macOS](https://github.com/monsterminister/gklets). Every **Gklet** is a small desktop widget that shows the output of a PowerShell command and refreshes it at the interval you choose. No web views, no dependencies.
 
-**Early development version.** Stages 1 and 2 are done: config file, any number of Gklets, nine anchor points, tray icon, peek and edit mode. Templates, pictures, a dialog for new Gklets and an installer are still missing.
+**Early development version.** Stages 1 to 3 are done: config file, tray icon, peek, edit mode, templates, scripts and pictures. An installer, start at login and an update notice are still missing.
 
 ## What works
 
@@ -12,11 +12,23 @@ Shell output on the Windows desktop, behind the icons – the Windows counterpar
 - **Tray icon** – click: show all Gklets for a moment; right-click: menu with edit mode and a switch for every Gklet
 - **Peek** – `Ctrl+Alt+Win+Space` brings all Gklets in front of the windows: tap it for 2 seconds, or hold it as long as you like
 - **Edit mode** – move Gklets with the mouse, resize them at the lower right corner, choose anchor and text alignment in a small panel. Saving changes only the values concerned; your comments and formatting in `config.json` stay
+- **15 templates** – "New Gklet …" in edit mode offers clock and weather, calendar, system info, top processes, disks, battery, ping, world clock, countdown, the current song and more, each with a live preview; or enter your own command
+- **Pictures** – a file or a web address, such as a webcam or the live view of the Earth
+- **Size follows output** – a Gklet can grow and shrink with its text; its anchored edge stays in place
+- **ANSI colors** – 16, 256 and RGB colors, bold, dim, italic, underlined, inverse
 - **Quick refreshes** – one invisible PowerShell process runs all commands, a refresh takes some 20–80 ms instead of a second
 
-The fields of a Gklet are described at the top of [`Defaults/config.json`](Defaults/config.json). They have the same names and meaning as on the Mac. Not supported yet: `type`/`path` (pictures), `onClick`, `aboveIcons`, `autoSize`, ANSI colors, `peekVeil` and `peekBackground`; these fields are ignored.
+The fields of a Gklet are described at the top of [`Defaults/config.json`](Defaults/config.json). They have the same names and meaning as on the Mac. Not supported yet: `onClick`, `aboveIcons`, `peekVeil` and `peekBackground`; these fields are ignored. Emoji are drawn in one color.
 
 Windows hides new tray icons: click the arrow next to the clock and drag the Gklets icon (a little window with `>_`) onto the taskbar to keep it visible.
+
+### Scripts
+
+On first start, Gklets puts five PowerShell scripts into `%APPDATA%\Gklets\scripts`: `clock.ps1`, `weather.ps1`, `calendar.ps1`, `sysinfo.ps1` and `now-playing.ps1`. Each lists its variants at the top, for example week numbers and Austrian public holidays in the calendar. Your changes stay: Gklets only adds files that are missing.
+
+Two scripts use the internet: `weather.ps1` asks wttr.in for the weather (the place is set at the top, "Wien" by default), `sysinfo.ps1` asks api.ipify.org for your external IP address.
+
+If you edit a script with special characters, save it as "UTF-8 with BOM"; Windows PowerShell misreads it otherwise.
 
 ### How commands run
 
@@ -90,13 +102,17 @@ On Windows 11 26H2 (build 26300, ARM64) in a Parallels VM:
 | Explorer restarted while editing | works, tray icon comes back |
 | Invalid shortcut, or one that is already taken | reported with a notification |
 | 30 peeks in a row | no growing memory or handles |
-| x64 build | stage 1 works (emulated on ARM64); stage 2 only built; not tested on a real x64 PC |
+| All 15 templates; calendar and weather with changed settings, weather without internet | works |
+| New Gklet dialog: template, own command, invalid interval | works |
+| Pictures: file, web, 6000×4000, rotated phone photo; broken, missing, 404, no connection | works, or shows the reason |
+| Size follows output: growing, shrinking, dragging, switching off and on | works |
+| x64 build, including peek, edit mode and dialog | works (emulated on ARM64; not tested on a real x64 PC) |
 | 2940×1846 and 5120×2880 at 200 % scaling | works |
 | Switching to another display size while running | works |
 | Other scaling than 200 %, several monitors (also dragging between them) | **not tested** (Parallels controls the scaling of the VM) |
 | Running for days | **not tested** (stable for 26 minutes) |
 
-Cost of the four example Gklets: about 2.3 % of one core and 170 MB private memory, 130 MB of it PowerShell.
+Cost of the four default Gklets: about 2.4 % of one core and 200 MB private memory, 160 MB of it PowerShell. The Windows service that answers WMI queries is not included.
 
 ## Source
 
@@ -106,6 +122,10 @@ Cost of the four example Gklets: about 2.3 % of one core and 170 MB private memo
 | `Controller.cs` | loads and watches the config, manages the Gklets |
 | `Config.cs`, `Anchor.cs` | config format, positions (tested by `test.sh`) |
 | `ConfigPatcher.cs` | changes single values in the config as text (tested by `test.sh`) |
+| `Template.cs` | reads the templates from the default config (tested by `test.sh`) |
+| `NewGkletWindow.cs` | the dialog for new Gklets |
+| `AnsiText.cs` | understands ANSI colors (tested by `test.sh`) |
+| `Picture.cs` | loads pictures |
 | `Gklet.cs` | one Gklet: window, refresh, self-repair, dragging |
 | `Front.cs` | peek and edit mode |
 | `FrontWindow.cs` | the windows in front of everything |
@@ -117,6 +137,8 @@ Cost of the four example Gklets: about 2.3 % of one core and 170 MB private memo
 | `DesktopLayer.cs` | finds the place between wallpaper and icons |
 | `ShellHost.cs`, `ShellHost.ps1` | the PowerShell process behind all commands |
 | `Native.cs` | Win32 declarations |
+
+`Defaults/` holds the default config with all templates, the scripts and the sample picture. To add a template, add an entry to `Defaults/config.json`.
 
 ## License
 

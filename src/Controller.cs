@@ -37,15 +37,49 @@ internal sealed class Controller : IDisposable
 
     public void Start()
     {
-        if (!File.Exists(_file))
+        try
         {
-            Directory.CreateDirectory(_folder);
-            using var defaults = typeof(Controller).Assembly.GetManifestResourceStream("config.json")!;
-            using var target = File.Create(_file);
-            defaults.CopyTo(target);
-            Log.Write($"config: created {_file}");
+            CopyFiles();
+            if (!File.Exists(_file))
+            {
+                File.WriteAllText(_file, DefaultConfig());
+                Log.Write($"config: created {_file}");
+            }
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _tray.Notify("Gklets could not create its files", e.Message); }
         CheckConfig();
+    }
+
+    /// <summary>Scripts and pictures for the templates. Files that exist stay as they are: the user may have changed them.</summary>
+    private void CopyFiles()
+    {
+        const string prefix = "files/";
+        Directory.CreateDirectory(_folder);
+        var assembly = typeof(Controller).Assembly;
+        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(prefix, StringComparison.Ordinal)))
+        {
+            var target = Path.Combine(_folder, name[prefix.Length..].Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(target)) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            using var source = assembly.GetManifestResourceStream(name)!;
+            using var file = File.Create(target);
+            source.CopyTo(file);
+        }
+    }
+
+    private string DefaultConfig()
+    {
+        using var reader = new StreamReader(typeof(Controller).Assembly.GetManifestResourceStream("config.json")!);
+        return reader.ReadToEnd().Replace("{{FOLDER}}", ConfigPatcher.String(_folder)[1..^1]); // without the quotation marks
+    }
+
+    public List<Template> Templates() => Template.ParseAll(DefaultConfig());
+
+    /// <summary>Runs a command like a Gklet does, for the preview of a new one.</summary>
+    public Task<string> RunAsync(string command, TimeSpan timeout)
+    {
+        var shell = _shell ??= new ShellHost("powershell.exe");
+        return Task.Run(() => shell.RunAsync(command, timeout));
     }
 
     /// <summary>Called every 2 seconds and when Windows reports a change.</summary>
@@ -141,42 +175,72 @@ internal sealed class Controller : IDisposable
         if (next.Height != old.Height) changes.Add(("height", ConfigPatcher.Number(next.Height)));
         if (next.Screen != old.Screen) changes.Add(("screen", ConfigPatcher.Number(next.Screen)));
         if (next.Align != old.Align) changes.Add(("align", ConfigPatcher.String(next.Align ?? "left")));
+        if (next.AutoSize != old.AutoSize) changes.Add(("autoSize", ConfigPatcher.Bool(next.AutoSize)));
         if (next.Enabled != old.Enabled) changes.Add(("enabled", ConfigPatcher.Bool(next.Enabled)));
 
-        try
-        {
-            if (changes.Count > 0)
-            {
-                var bytes = File.ReadAllBytes(_file);
-                var bom = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble);
-                var patcher = new ConfigPatcher(Encoding.UTF8.GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0)));
-                if (!changes.All(c => patcher.Set(index, c.Key, c.Json))) throw new ConfigException("The file contains an error that has to be fixed first.");
-                var config = AppConfig.Parse(patcher.Text);
-                if (AppConfig.Key(config.Gklets[index]) != AppConfig.Key(next)) throw new ConfigException("The change could not be applied.");
-
-                // first a complete new file, then swap: a crash never leaves half a file
-                var temporary = _file + ".tmp";
-                File.WriteAllText(temporary, patcher.Text, new UTF8Encoding(bom));
-                for (var attempt = 1; ; attempt++)
-                {
-                    try { File.Move(temporary, _file, overwrite: true); break; }
-                    catch (Exception e) when (attempt < 5 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(50); } // a virus scanner may be reading it
-                    catch { File.Delete(temporary); throw; }
-                }
-                _lastWrite = File.GetLastWriteTimeUtc(_file);
-                Config = config;
-                Log.Write($"saved: {NameOf(next, index)}: {string.Join(", ", changes.Select(c => $"{c.Key}={c.Json}"))}");
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ConfigException)
-        {
-            _tray.Notify("config.json could not be saved", e.Message);
-        }
+        if (changes.Count > 0 && Write(
+                patcher => changes.All(c => patcher.Set(index, c.Key, c.Json)),
+                config => AppConfig.Key(config.Gklets[index]) == AppConfig.Key(next)))
+            Log.Write($"saved: {NameOf(next, index)}: {string.Join(", ", changes.Select(c => $"{c.Key}={c.Json}"))}");
 
         if (next.Enabled != old.Enabled) { Apply(Config); return; }
         if (_gklets.Find(g => g.Index == index) is not { } gklet) return;
         gklet.Update(Config.Gklets[index]); // after an error: back to where it was
         _front.Saved(gklet);
+    }
+
+    /// <summary>Adds a Gklet in the center of the screen at the end of the list. Returns false if that failed.</summary>
+    public bool Add(Template template, string? comment, string name, string source, double interval)
+    {
+        CheckConfig(); // it may have been changed while the dialog was open
+        if (Config == null) return false;
+        var index = Config.Gklets.Count;
+        (string, string)[] values =
+        [
+            ("name", ConfigPatcher.String(name)),
+            (template.Config.IsImage ? "path" : "command", ConfigPatcher.String(source)),
+            ("interval", ConfigPatcher.Number(interval)),
+            ("anchor", ConfigPatcher.String("center")), ("x", "0"), ("y", "0"),
+        ];
+        if (!Write(patcher => patcher.Append(template.Text, comment) && values.All(v => patcher.Set(index, v.Item1, v.Item2)),
+                config => config.Gklets.Count == index + 1 && config.Gklets[index].Name == name)) return false;
+        Log.Write($"added: {name}");
+        Apply(Config);
+        return true;
+    }
+
+    /// <summary>
+    /// Changes config.json as text. The result is only written if it can be read and is what was meant.
+    /// </summary>
+    private bool Write(Func<ConfigPatcher, bool> change, Func<AppConfig, bool> expected)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(_file);
+            var bom = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble);
+            var patcher = new ConfigPatcher(Encoding.UTF8.GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0)));
+            if (!change(patcher)) throw new ConfigException("The file contains an error that has to be fixed first.");
+            var config = AppConfig.Parse(patcher.Text);
+            if (!expected(config)) throw new ConfigException("The change could not be applied.");
+
+            // first a complete new file, then swap: a crash never leaves half a file
+            var temporary = _file + ".tmp";
+            File.WriteAllText(temporary, patcher.Text, new UTF8Encoding(bom));
+            for (var attempt = 1; ; attempt++)
+            {
+                try { File.Move(temporary, _file, overwrite: true); break; }
+                catch (Exception e) when (attempt < 5 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(50); } // a virus scanner may be reading it
+                catch { File.Delete(temporary); throw; }
+            }
+            _lastWrite = File.GetLastWriteTimeUtc(_file);
+            Config = config;
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ConfigException)
+        {
+            _tray.Notify("config.json could not be saved", e.Message);
+            return false;
+        }
     }
 
     /// <summary>Reads config.json again and runs every Gklet.</summary>
