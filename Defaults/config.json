@@ -8,9 +8,17 @@
 //  • Changes are applied automatically about 2 seconds after you save.
 //  • The format is JSON with comments: everything after "//" is a comment, and a
 //    comma after the last item of a list is fine.
+//  • Gklets writes to this file itself when you move a Gklet in edit mode or
+//    switch one on or off in the menu. It only changes the values concerned –
+//    your comments and formatting stay as they are.
 //  • In JSON, write \\ for a backslash and \" for a quotation mark.
 //  • If the file contains a mistake, Gklets shows an error message on the desktop
 //    and keeps running with the last working configuration.
+//
+//  Menu: right-click the Gklets icon (a little window with ">_") in the
+//        notification area next to the clock.
+//  Peek: click the icon, or press the shortcut set below, to bring all Gklets
+//        to the front for a moment.
 //
 {
   // ── Commands ──
@@ -20,10 +28,25 @@
   // stays open in the background, so refreshing a Gklet is quick.
   "shell": "powershell.exe",
 
+  // ── Peek: bring all Gklets to the front for a moment ──
+
+  // Global keyboard shortcut. Tap it: the Gklets show for peekSeconds. Hold it:
+  // they stay as long as you hold it. Tap again: they hide right away.
+  // Modifiers: ctrl, alt, win, shift – keys: a–z, 0–9, space, f1–f12.
+  // "" turns the shortcut off; clicking the icon still works.
+  "peekHotkey": "ctrl+alt+win+space",
+
+  // How many seconds the Gklets stay in front after a tap or a click.
+  "peekSeconds": 2,
+
+  // Color laid over your windows while peeking and in edit mode, "#RRGGBBAA"
+  // (AA = strength: 00 = none … FF = windows completely covered).
+  "peekColor": "#101418B8",
+
   // ── Gklets ──
   //
   //  Each entry between { and } is one Gklet; entries are separated by commas.
-  //  To turn a Gklet off, set "enabled": false.
+  //  To turn a Gklet off, untick it in the menu or set "enabled": false.
   //
   //  The smallest possible entry:
   //    { "name": "host", "command": "hostname", "interval": 0,
@@ -38,7 +61,7 @@
   //    timeout       seconds before a slow command is stopped          (default 10)
   //    enabled       false = switched off
   //
-  //  Where it sits
+  //  Where it sits – easiest to set with the mouse in edit mode
   //    anchor        the screen point it sticks to: topLeft, top, topRight, left,
   //                  center, right, bottomLeft, bottom, bottomRight
   //    x, y          distance from the anchor's edges (for the middle: offset from

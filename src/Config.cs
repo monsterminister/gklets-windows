@@ -43,6 +43,9 @@ internal sealed record LineStyle
 internal sealed record AppConfig
 {
     public string? Shell { get; init; }
+    public string PeekHotkey { get; init; } = "ctrl+alt+win+space"; // "" = none
+    public double PeekSeconds { get; init; } = 2;
+    public string? PeekColor { get; init; }                         // laid over the windows, #RRGGBBAA
     public required IReadOnlyList<GkletConfig> Gklets { get; init; }
 
     private static readonly JsonSerializerOptions Options = new()
@@ -73,6 +76,7 @@ internal sealed record AppConfig
         }
 
         if (config.Gklets == null) throw new ConfigException("\"gklets\" is empty.");
+        if (config.PeekSeconds <= 0) throw new ConfigException("peekSeconds must be greater than 0.");
         for (var i = 0; i < config.Gklets.Count; i++)
         {
             var g = config.Gklets[i] ?? throw new ConfigException($"Gklet {i + 1} is empty.");

@@ -34,9 +34,7 @@ internal static class Program
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, e) => { Log.Write($"unhandled: {e.Exception}"); e.Handled = true; };
-        using var controller = new Controller(Path.GetFullPath(folder));
-
-        // Invisible top-level window: child windows do not get the broadcasts we need.
+        // Invisible top-level window: child windows do not get the broadcasts we need. Also owns tray icon and shortcut.
         var taskbarCreated = (int)Native.RegisterWindowMessage("TaskbarCreated");
         using var listener = new HwndSource(new HwndSourceParameters("Gklets listener")
         {
@@ -45,8 +43,13 @@ internal static class Program
             Width = 0,
             Height = 0,
         });
-        listener.AddHook((IntPtr _, int msg, IntPtr _, IntPtr _, ref bool _) =>
+        using var controller = new Controller(Path.GetFullPath(folder), listener.Handle);
+        listener.AddHook((IntPtr _, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
         {
+            if (msg == TrayIcon.Message) { controller.OnTray(wParam, lParam); handled = true; return 0; }
+            if (msg == Native.WM_HOTKEY) { controller.OnHotKey(); handled = true; return 0; }
+            if (msg == taskbarCreated) controller.OnTaskbarCreated();
+
             var reason = msg == taskbarCreated ? "TaskbarCreated"
                 : msg == Native.WM_DISPLAYCHANGE ? "WM_DISPLAYCHANGE"
                 : msg == Native.WM_DPICHANGED ? "WM_DPICHANGED"

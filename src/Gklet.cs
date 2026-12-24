@@ -9,11 +9,13 @@ namespace Gklets;
 /// The window is a bare Win32 child window. WPF lays out and draws the text into a bitmap,
 /// DirectComposition shows it. A normal transparent WPF window does not work here: it relies on
 /// UpdateLayeredWindow, and Windows does not display such windows inside the desktop (seen on
-/// Windows 11 26H2).
+/// Windows 11 26H2). While peeking and in edit mode a second window in front of everything takes over.
 /// </summary>
 internal sealed class Gklet : IDisposable
 {
-    private readonly GkletConfig _config;
+    public const double Margin = 24; // distance from the edge when an anchor is chosen
+    private const double MinWidth = 40, MinHeight = 20;
+
     private readonly ShellHost _shell;
     private readonly DispatcherTimer? _timer;
     private DesktopLayer? _layer;
@@ -23,15 +25,27 @@ internal sealed class Gklet : IDisposable
     private bool _running, _disposed;
     private (PixelRect Rect, int Dpi) _placed;
 
+    private FrontWindow? _front;
+    private bool _editing, _selected;
+    private (Native.POINT Mouse, PixelRect Rect, bool Resize)? _drag;
+
     public string Name { get; }
+    public int Index { get; }
+    public GkletConfig Config { get; private set; }
+
+    /// <summary>Edit mode: the Gklet was clicked.</summary>
+    public Action<Gklet>? Clicked;
+    /// <summary>Edit mode: the Gklet was moved or resized; the new settings have to be saved.</summary>
+    public Action<Gklet, GkletConfig>? Moved;
 
     /// <param name="fixedText">Shown instead of running a command, for messages.</param>
-    public Gklet(GkletConfig config, string name, ShellHost shell, string? fixedText = null)
+    public Gklet(GkletConfig config, int index, string name, ShellHost shell, string? fixedText = null)
     {
-        _config = config;
+        Config = config;
+        Index = index;
+        Name = name;
         _shell = shell;
         _text = fixedText ?? "…";
-        Name = name;
         Ensure("start");
         if (fixedText != null || string.IsNullOrWhiteSpace(config.Command)) return;
 
@@ -42,13 +56,21 @@ internal sealed class Gklet : IDisposable
         _timer.Start();
     }
 
-    private async void Refresh()
+    /// <summary>Takes over changed position, size or alignment.</summary>
+    public void Update(GkletConfig config)
     {
-        if (_running) return; // the last run is not finished yet
+        Config = config;
+        _placed = default;
+        Place("update");
+    }
+
+    public async void Refresh()
+    {
+        if (_running || _disposed || string.IsNullOrWhiteSpace(Config.Command)) return; // or the last run is not finished yet
         _running = true;
         var started = Environment.TickCount64;
-        var timeout = TimeSpan.FromSeconds(Math.Min(_config.Timeout, 86400));
-        var output = await Task.Run(() => _shell.RunAsync(_config.Command!, timeout));
+        var timeout = TimeSpan.FromSeconds(Math.Min(Config.Timeout, 86400));
+        var output = await Task.Run(() => _shell.RunAsync(Config.Command!, timeout));
         _running = false;
         if (_disposed) return;
 
@@ -58,6 +80,8 @@ internal sealed class Gklet : IDisposable
         _text = text;
         Draw();
     }
+
+    // ── On the desktop ──
 
     /// <summary>Checks that the window still sits where it should and repairs whatever is wrong.</summary>
     public void Ensure(string reason)
@@ -82,54 +106,149 @@ internal sealed class Gklet : IDisposable
         Place(reason);
     }
 
-    private void Place(string reason)
+    private static Display? DisplayOf(GkletConfig config)
     {
         var displays = Native.Displays();
-        if (displays.Count == 0) return;
-        // a display that is not connected: use the main display
-        var display = displays[_config.Screen >= 0 && _config.Screen < displays.Count ? _config.Screen : 0];
-        AnchorPoint.TryParse(_config.Anchor, out var anchor);
-        var rect = anchor.Place(_config.X, _config.Y, _config.Width, _config.Height, display.Dpi / 96.0, display.Work);
+        if (displays.Count == 0) return null;
+        return displays[config.Screen >= 0 && config.Screen < displays.Count ? config.Screen : 0]; // not connected: main display
+    }
+
+    private void Place(string reason)
+    {
+        if (_drag != null || _layer == null || DisplayOf(Config) is not { } display) return;
+        AnchorPoint.TryParse(Config.Anchor, out var anchor);
+        var rect = anchor.Place(Config.X, Config.Y, Config.Width, Config.Height, display.Dpi / 96.0, display.Work);
         if ((rect, display.Dpi) == _placed) return;
 
         _placed = (rect, display.Dpi);
+        _front?.Move(rect);
         Draw();
         var point = new Native.POINT { X = rect.X, Y = rect.Y };
-        Native.ScreenToClient(_layer!.Parent, ref point);
+        Native.ScreenToClient(_layer.Parent, ref point);
         var ok = Native.SetWindowPos(_hwnd, _layer.InsertAfter, point.X, point.Y, rect.Width, rect.Height,
-            Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
-        Log.Write($"{Name}: {reason}: placed at {rect}, dpi={display.Dpi}, ok={ok}, holds={_layer.Holds(_hwnd)}");
+            Native.SWP_NOACTIVATE | (_front == null ? Native.SWP_SHOWWINDOW : 0));
+        Log.Write($"{Name}: {reason}: placed at {rect.X},{rect.Y} {rect.Width}x{rect.Height}, dpi={display.Dpi}, ok={ok}, holds={_layer.Holds(_hwnd)}");
     }
 
     private void Draw()
     {
         var (rect, dpi) = _placed;
-        if (rect.Width == 0 || !Native.IsWindow(_hwnd)) return;
-        var pixels = TextRenderer.Draw(_config, _text, rect.Width, rect.Height, dpi);
+        if (rect.Width == 0) return;
+        if (Native.IsWindow(_hwnd))
+            CompositionSurface.Update(ref _surface, _hwnd, TextRenderer.Draw(Config, _text, rect.Width, rect.Height, dpi), rect.Width, rect.Height);
+        DrawFront();
+    }
 
-        for (var attempt = 0; attempt < 2; attempt++)
-        {
-            try
-            {
-                if (_surface is { Valid: false }) { _surface.Dispose(); _surface = null; }
-                _surface ??= new CompositionSurface(_hwnd);
-                _surface.Update(pixels, rect.Width, rect.Height);
-                return;
-            }
-            catch (COMException e)
-            {
-                Log.Write($"{Name}: draw: {e.Message}");
-                _surface?.Dispose();
-                _surface = null;
-                CompositionDevice.Reset();
-            }
-        }
+    private void DrawFront()
+    {
+        if (_front is not { } front) return;
+        var r = front.Rect;
+        front.Show(TextRenderer.Draw(Config, _text, r.Width, r.Height, _placed.Dpi, _editing ? Name : null, _selected), r.Width, r.Height);
     }
 
     /// <summary>After the graphics device was replaced, everything has to be drawn again.</summary>
     public void RedrawIfLost()
     {
-        if (_surface is not { Valid: true }) Draw();
+        if (_surface is not { Valid: true } || _front is { Valid: false }) Draw();
+    }
+
+    // ── In front of everything ──
+
+    public void ShowFront(bool editing, Action? click = null)
+    {
+        _editing = editing;
+        if (_placed.Rect.Width == 0) return;
+        _front?.Dispose();
+        _front = new FrontWindow(_placed.Rect);
+        if (editing)
+        {
+            _front.MouseDown = BeginDrag;
+            _front.MouseMove = Drag;
+            _front.MouseUp = EndDrag;
+            _front.Cursor = () => OnGrip() ? Native.IDC_SIZENWSE : Native.IDC_SIZEALL;
+        }
+        else _front.MouseDown = click;
+        DrawFront();
+        _front.Fade(1, () => Native.ShowWindow(_hwnd, Native.SW_HIDE)); // otherwise it would shine through
+    }
+
+    public void HideFront()
+    {
+        if (_front is not { } front) return;
+        EndDrag();
+        _front = null;
+        _editing = _selected = false;
+        front.MouseDown = front.MouseMove = front.MouseUp = null;
+        Native.ShowWindow(_hwnd, Native.SW_SHOWNA);
+        front.Fade(0, front.Dispose);
+    }
+
+    public bool InFront => _front != null;
+
+    public bool Selected
+    {
+        set { if (_selected != value) { _selected = value; DrawFront(); } }
+    }
+
+    private bool OnGrip()
+    {
+        if (_drag is { } drag) return drag.Resize;
+        Native.GetCursorPos(out var mouse);
+        var grip = TextRenderer.Grip * _placed.Dpi / 96;
+        return _front is { } f && mouse.X >= f.Rect.Right - grip && mouse.Y >= f.Rect.Bottom - grip;
+    }
+
+    private void BeginDrag()
+    {
+        var resize = OnGrip();
+        Native.GetCursorPos(out var mouse);
+        Clicked?.Invoke(this);
+        if (_front != null) _drag = (mouse, _front.Rect, resize);
+    }
+
+    private void Drag()
+    {
+        if (_drag is not { } drag || _front == null) return;
+        Native.GetCursorPos(out var mouse);
+        int dx = mouse.X - drag.Mouse.X, dy = mouse.Y - drag.Mouse.Y;
+        var scale = _placed.Dpi / 96.0;
+        var rect = drag.Resize
+            ? drag.Rect with
+            {
+                Width = Math.Max((int)(MinWidth * scale), drag.Rect.Width + dx),
+                Height = Math.Max((int)(MinHeight * scale), drag.Rect.Height + dy),
+            }
+            : drag.Rect with { X = drag.Rect.X + dx, Y = drag.Rect.Y + dy };
+        if (rect == _front.Rect) return;
+        _front.Move(rect);
+        if (drag.Resize) DrawFront();
+    }
+
+    private void EndDrag()
+    {
+        if (_drag is not { } drag || _front == null) return;
+        _drag = null;
+        var rect = _front.Rect;
+        if (rect == drag.Rect) return;
+
+        // the display that contains the center, and the nearest anchor on it
+        var displays = Native.Displays();
+        int cx = rect.X + rect.Width / 2, cy = rect.Y + rect.Height / 2;
+        var screen = displays.FindIndex(d => d.Bounds.Contains(cx, cy));
+        if (screen < 0) screen = Config.Screen >= 0 && Config.Screen < displays.Count ? Config.Screen : 0;
+        if (displays.Count == 0) return;
+        var display = displays[screen];
+
+        var config = Config;
+        var oldScale = _placed.Dpi / 96.0;
+        if (drag.Resize) config = config with { Width = Math.Round(rect.Width / oldScale), Height = Math.Round(rect.Height / oldScale) };
+        var scale = display.Dpi / 96.0; // the same size on a display with another scaling
+        rect = rect with { Width = (int)Math.Round(config.Width * scale), Height = (int)Math.Round(config.Height * scale) };
+        var anchor = AnchorPoint.Nearest(rect, display.Work);
+        var (x, y) = anchor.Offsets(rect, scale, display.Work);
+        rect = anchor.Place(x, y, config.Width, config.Height, scale, display.Work); // keeps it on the display
+        (x, y) = anchor.Offsets(rect, scale, display.Work);
+        Moved?.Invoke(this, config with { Anchor = anchor.Name, X = x, Y = y, Screen = screen });
     }
 
     private void CloseWindow()
@@ -144,6 +263,9 @@ internal sealed class Gklet : IDisposable
     {
         _disposed = true;
         _timer?.Stop();
+        _drag = null;
+        _front?.Dispose();
+        _front = null;
         CloseWindow();
     }
 }

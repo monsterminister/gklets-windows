@@ -106,8 +106,33 @@ internal sealed unsafe class CompositionSurface : IDisposable
     /// <summary>False once the shared device was replaced; then a new surface is needed.</summary>
     public bool Valid => ReferenceEquals(_owner, CompositionDevice.Shared);
 
+    /// <summary>
+    /// Shows pixels in a window; creates the surface if there is none yet and starts over once if the
+    /// graphics device got lost.
+    /// </summary>
+    public static void Update(ref CompositionSurface? surface, IntPtr hwnd, byte[] pixels, int width, int height)
+    {
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                if (surface is { Valid: false }) { surface.Dispose(); surface = null; }
+                surface ??= new CompositionSurface(hwnd);
+                surface.Update(pixels, width, height);
+                return;
+            }
+            catch (COMException e)
+            {
+                Log.Write($"draw: {e.Message}");
+                surface?.Dispose();
+                surface = null;
+                CompositionDevice.Reset();
+            }
+        }
+    }
+
     /// <summary>Shows premultiplied BGRA pixels (WPF: PixelFormats.Pbgra32). Throws when the graphics device is lost.</summary>
-    public void Update(byte[] pixels, int width, int height)
+    private void Update(byte[] pixels, int width, int height)
     {
         void* p;
         if (_surface == null || width != _width || height != _height)

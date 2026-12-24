@@ -20,8 +20,13 @@ internal static partial class TextRenderer
         return string.Join('\n', lines).Trim('\n');
     }
 
+    /// <summary>Size of the corner that resizes a Gklet in edit mode.</summary>
+    public const double Grip = 18;
+
     /// <summary>Premultiplied BGRA pixels.</summary>
-    public static byte[] Draw(GkletConfig config, string text, int width, int height, int dpi)
+    /// <param name="editName">In edit mode: the name to show in a frame around the Gklet.</param>
+    public static byte[] Draw(GkletConfig config, string text, int width, int height, int dpi,
+        string? editName = null, bool selected = false)
     {
         var (r, g, b, a) = ColorCode.Parse(config.Background, (0, 0, 0, 0));
         var root = new Border
@@ -36,9 +41,31 @@ internal static partial class TextRenderer
         root.Arrange(new Rect(size));
         var bitmap = new RenderTargetBitmap(width, height, dpi, dpi, PixelFormats.Pbgra32);
         bitmap.Render(root);
+        if (editName != null) bitmap.Render(EditFrame(size, editName, selected));
         var pixels = new byte[width * height * 4];
         bitmap.CopyPixels(pixels, width * 4, 0);
         return pixels;
+    }
+
+    private static DrawingVisual EditFrame(Size size, string name, bool selected)
+    {
+        var color = selected ? Color.FromRgb(0xFF, 0x9F, 0x0A) : Color.FromRgb(0xFF, 0xD6, 0x0A);
+        var brush = new SolidColorBrush(color);
+        var tint = new SolidColorBrush(Color.FromArgb(selected ? (byte)56 : (byte)30, color.R, color.G, color.B));
+        var pen = new Pen(brush, selected ? 3 : 2);
+        if (!selected) pen.DashStyle = new DashStyle([3, 2], 0);
+
+        var visual = new DrawingVisual();
+        using var dc = visual.RenderOpen();
+        dc.DrawRectangle(tint, pen, new Rect(1.5, 1.5, Math.Max(0, size.Width - 3), Math.Max(0, size.Height - 3)));
+        for (var i = 1; i <= 3; i++)
+            dc.DrawLine(new Pen(brush, 1.5), new Point(size.Width - i * 5, size.Height - 2), new Point(size.Width - 2, size.Height - i * 5));
+        var label = new FormattedText(name, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 11, Brushes.Black, 1)
+        { MaxTextWidth = Math.Max(1, size.Width - 14), MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
+        dc.DrawRectangle(brush, null, new Rect(3, 3, label.Width + 8, label.Height));
+        dc.DrawText(label, new Point(7, 3));
+        return visual;
     }
 
     private static StackPanel Lines(GkletConfig config, string text)

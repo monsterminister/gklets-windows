@@ -1,21 +1,45 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
+using System.Text;
 
 namespace Gklets;
 
-/// <summary>Loads config.json, watches it for changes and keeps the Gklets up to date.</summary>
-internal sealed class Controller(string folder) : IDisposable
+/// <summary>Loads config.json, watches it for changes, saves changes and keeps the Gklets up to date.</summary>
+internal sealed class Controller : IDisposable
 {
-    private readonly string _file = Path.Combine(folder, "config.json");
-    private readonly Dictionary<string, Gklet> _gklets = []; // by position and settings
+    private readonly string _folder, _file;
+    private readonly TrayIcon _tray;
+    private readonly Front _front;
+    private readonly List<Gklet> _gklets = [];
     private ShellHost? _shell;
     private Gklet? _message;
     private DateTime _lastWrite;
+
+    public AppConfig? Config { get; private set; }
+    public IReadOnlyList<Gklet> Gklets => _gklets;
+
+    /// <param name="owner">Window that receives the messages of tray icon and shortcut.</param>
+    public Controller(string folder, IntPtr owner)
+    {
+        _folder = folder;
+        _file = Path.Combine(folder, "config.json");
+        _tray = new TrayIcon(owner);
+        _front = new Front(this, _tray, owner);
+        _tray.Clicked = () =>
+        {
+            if (!_front.Editing) { _front.TogglePeek(); return; }
+            Native.GetCursorPos(out var mouse);
+            ShowMenu(mouse.X, mouse.Y);
+        };
+        _tray.MenuRequested = ShowMenu;
+    }
 
     public void Start()
     {
         if (!File.Exists(_file))
         {
-            Directory.CreateDirectory(folder);
+            Directory.CreateDirectory(_folder);
             using var defaults = typeof(Controller).Assembly.GetManifestResourceStream("config.json")!;
             using var target = File.Create(_file);
             defaults.CopyTo(target);
@@ -27,10 +51,19 @@ internal sealed class Controller(string folder) : IDisposable
     /// <summary>Called every 2 seconds and when Windows reports a change.</summary>
     public void Check(string reason)
     {
-        CheckConfig();
-        foreach (var gklet in _gklets.Values.Append(_message)) gklet?.Ensure(reason);
-        foreach (var gklet in _gklets.Values.Append(_message)) gklet?.RedrawIfLost();
+        if (!_front.Editing) CheckConfig();
+        _front.DisplaysChanged();
+        _tray.Refresh();
+        foreach (var gklet in _gklets.Append(_message)) gklet?.Ensure(reason);
+        foreach (var gklet in _gklets.Append(_message)) gklet?.RedrawIfLost();
     }
+
+    /// <summary>Messages for the owner window.</summary>
+    public void OnTray(IntPtr wParam, IntPtr lParam) => _tray.OnMessage(wParam, lParam);
+    public void OnHotKey() => _front.HotKeyPressed();
+    public void OnTaskbarCreated() => _tray.Add();
+
+    // ── Config ──
 
     private void CheckConfig()
     {
@@ -53,6 +86,8 @@ internal sealed class Controller(string folder) : IDisposable
 
     private void Apply(AppConfig config)
     {
+        _front.EndPeek();
+        Config = config;
         var shell = string.IsNullOrWhiteSpace(config.Shell) ? "powershell.exe" : config.Shell;
         if (_shell?.Shell != shell)
         {
@@ -62,21 +97,124 @@ internal sealed class Controller(string folder) : IDisposable
         }
 
         // Only touch what changed: the other Gklets keep their output and do not flicker.
-        var wanted = config.Gklets.Select((c, i) => (Config: c, Key: $"{i} {AppConfig.Key(c)}", Name: c.Name ?? $"Gklet {i + 1}"))
-            .Where(g => g.Config.Enabled).ToList();
-        var keys = wanted.Select(g => g.Key).ToHashSet();
-        foreach (var key in _gklets.Keys.Where(k => !keys.Contains(k)).ToList())
-        {
-            _gklets[key].Dispose();
-            _gklets.Remove(key);
-        }
+        var before = _gklets.ToDictionary(g => (g.Index, AppConfig.Key(g.Config)));
+        _gklets.Clear();
         var added = 0;
-        foreach (var g in wanted.Where(g => !_gklets.ContainsKey(g.Key)))
+        for (var i = 0; i < config.Gklets.Count; i++)
         {
-            _gklets[g.Key] = new Gklet(g.Config, g.Name, _shell);
+            var c = config.Gklets[i];
+            if (!c.Enabled) continue;
+            if (before.Remove((i, AppConfig.Key(c)), out var gklet)) { _gklets.Add(gklet); continue; }
+            _gklets.Add(new Gklet(c, i, NameOf(c, i), _shell));
             added++;
         }
+        foreach (var old in before.Values) old.Dispose();
         Log.Write($"config: {_gklets.Count} Gklets, {added} new or changed");
+        _front.UpdateHotKey();
+        _front.GkletsChanged();
+    }
+
+    private static string NameOf(GkletConfig config, int index) => config.Name ?? $"Gklet {index + 1}";
+
+    /// <summary>
+    /// Writes the changed settings of one Gklet into config.json. Only the values concerned are
+    /// replaced, comments and formatting stay as they are.
+    /// </summary>
+    public void Save(int index, GkletConfig next)
+    {
+        if (Config == null) return;
+        if (File.GetLastWriteTimeUtc(_file) != _lastWrite)
+        {
+            // Changed by someone else in the meantime: that version wins, positions in the list may differ.
+            _front.StopEditing();
+            CheckConfig();
+            _tray.Notify("config.json was changed", "The file was changed by another program and has been loaded again. The last change in edit mode was not saved.");
+            return;
+        }
+
+        var old = Config.Gklets[index];
+        var changes = new List<(string Key, string Json)>();
+        if (next.Anchor != old.Anchor) changes.Add(("anchor", ConfigPatcher.String(next.Anchor ?? "topLeft")));
+        if (next.X != old.X) changes.Add(("x", ConfigPatcher.Number(next.X)));
+        if (next.Y != old.Y) changes.Add(("y", ConfigPatcher.Number(next.Y)));
+        if (next.Width != old.Width) changes.Add(("width", ConfigPatcher.Number(next.Width)));
+        if (next.Height != old.Height) changes.Add(("height", ConfigPatcher.Number(next.Height)));
+        if (next.Screen != old.Screen) changes.Add(("screen", ConfigPatcher.Number(next.Screen)));
+        if (next.Align != old.Align) changes.Add(("align", ConfigPatcher.String(next.Align ?? "left")));
+        if (next.Enabled != old.Enabled) changes.Add(("enabled", ConfigPatcher.Bool(next.Enabled)));
+
+        try
+        {
+            if (changes.Count > 0)
+            {
+                var bytes = File.ReadAllBytes(_file);
+                var bom = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble);
+                var patcher = new ConfigPatcher(Encoding.UTF8.GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0)));
+                if (!changes.All(c => patcher.Set(index, c.Key, c.Json))) throw new ConfigException("The file contains an error that has to be fixed first.");
+                var config = AppConfig.Parse(patcher.Text);
+                if (AppConfig.Key(config.Gklets[index]) != AppConfig.Key(next)) throw new ConfigException("The change could not be applied.");
+
+                // first a complete new file, then swap: a crash never leaves half a file
+                var temporary = _file + ".tmp";
+                File.WriteAllText(temporary, patcher.Text, new UTF8Encoding(bom));
+                for (var attempt = 1; ; attempt++)
+                {
+                    try { File.Move(temporary, _file, overwrite: true); break; }
+                    catch (Exception e) when (attempt < 5 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(50); } // a virus scanner may be reading it
+                    catch { File.Delete(temporary); throw; }
+                }
+                _lastWrite = File.GetLastWriteTimeUtc(_file);
+                Config = config;
+                Log.Write($"saved: {NameOf(next, index)}: {string.Join(", ", changes.Select(c => $"{c.Key}={c.Json}"))}");
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ConfigException)
+        {
+            _tray.Notify("config.json could not be saved", e.Message);
+        }
+
+        if (next.Enabled != old.Enabled) { Apply(Config); return; }
+        if (_gklets.Find(g => g.Index == index) is not { } gklet) return;
+        gklet.Update(Config.Gklets[index]); // after an error: back to where it was
+        _front.Saved(gklet);
+    }
+
+    /// <summary>Reads config.json again and runs every Gklet.</summary>
+    public void Reload()
+    {
+        CheckConfig();
+        foreach (var gklet in _gklets) gklet.Refresh();
+    }
+
+    /// <summary>Opens config.json in the app for .json files, or in Notepad if there is none.</summary>
+    public void OpenConfig()
+    {
+        // without an app for .json, Windows would ask which one to use
+        var start = Native.HasAppFor(".json")
+            ? new ProcessStartInfo(_file) { UseShellExecute = true }
+            : new ProcessStartInfo("notepad.exe") { ArgumentList = { _file } };
+        try { Process.Start(start)?.Dispose(); }
+        catch (Win32Exception e) { _tray.Notify("config.json could not be opened", e.Message); }
+    }
+
+    private void ShowMenu(int x, int y)
+    {
+        _front.EndPeek();
+        var items = new List<TrayIcon.Item> { new("Edit Mode", _front.ToggleEditing, _front.Editing), new(null), new("Gklets") };
+        var shown = Config;
+        for (var i = 0; i < (shown?.Gklets.Count ?? 0); i++)
+        {
+            var (index, config) = (i, shown!.Gklets[i]);
+            items.Add(new TrayIcon.Item(NameOf(config, i), () =>
+            {
+                if (Config == shown) Save(index, config with { Enabled = !config.Enabled }); // not if it changed while the menu was open
+            }, config.Enabled));
+        }
+        items.Add(new TrayIcon.Item(null));
+        items.Add(new TrayIcon.Item("Edit config.json …", () => { _front.StopEditing(); OpenConfig(); }));
+        items.Add(new TrayIcon.Item(null));
+        items.Add(new TrayIcon.Item("Quit Gklets", System.Windows.Application.Current.Shutdown));
+        _tray.ShowMenu(x, y, items);
     }
 
     /// <summary>Shows a problem on the desktop; the Gklets of the last working config keep running.</summary>
@@ -92,19 +230,22 @@ internal sealed class Controller(string folder) : IDisposable
             Background = "#8B1A1AE6", Font = "system", FontSize = 14,
             LineStyles = [new LineStyle { FontSize = 18, FontWeight = "semibold" }, new LineStyle()],
         };
-        _message = new Gklet(look, "message", _shell ??= new ShellHost("powershell.exe"), text);
+        _message = new Gklet(look, -1, "message", _shell ??= new ShellHost("powershell.exe"), text);
+        _tray.Notify("Error in config.json", text[(text.IndexOf('\n') + 1)..]); // the desktop may be covered by windows
     }
 
     private void Clear()
     {
-        foreach (var gklet in _gklets.Values) gklet.Dispose();
+        foreach (var gklet in _gklets) gklet.Dispose();
         _gklets.Clear();
     }
 
     public void Dispose()
     {
+        _front.Dispose();
         Clear();
         ShowMessage(null);
         _shell?.Dispose();
+        _tray.Dispose();
     }
 }
