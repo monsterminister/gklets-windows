@@ -16,7 +16,6 @@ internal static class Native
     public const uint SWP_SHOWWINDOW = 0x0040;
 
     public const uint GW_HWNDNEXT = 2;
-    public const uint MONITOR_DEFAULTTOPRIMARY = 1;
 
     public const int WM_SETTINGCHANGE = 0x001A;
     public const int WM_DISPLAYCHANGE = 0x007E;
@@ -26,14 +25,13 @@ internal static class Native
     public struct POINT { public int X, Y; }
 
     [StructLayout(LayoutKind.Sequential)]
-    public struct RECT
+    private struct RECT
     {
         public int Left, Top, Right, Bottom;
-        public override readonly string ToString() => $"({Left},{Top})-({Right},{Bottom})";
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    public struct MONITORINFO
+    private struct MONITORINFO
     {
         public int Size;
         public RECT Monitor;
@@ -115,17 +113,37 @@ internal static class Native
     public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
 
     [DllImport("user32.dll")]
-    public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
-
-    [DllImport("user32.dll")]
     public static extern bool ScreenToClient(IntPtr hwnd, ref POINT point);
 
+    private delegate bool EnumMonitorsProc(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr lParam);
+
     [DllImport("user32.dll")]
-    public static extern IntPtr MonitorFromPoint(POINT point, uint flags);
+    private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, EnumMonitorsProc callback, IntPtr lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
 
     [DllImport("shcore.dll")]
-    public static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+    private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+
+    /// <summary>All displays: the main display first, the others from left to right.</summary>
+    public static List<Display> Displays()
+    {
+        var found = new List<(bool Main, RECT Bounds, Display Display)>();
+        EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
+        {
+            var info = new MONITORINFO { Size = Marshal.SizeOf<MONITORINFO>() };
+            if (!GetMonitorInfo(monitor, ref info)) return true;
+            if (GetDpiForMonitor(monitor, 0, out var dpi, out _) != 0) dpi = 96;
+            var w = info.Work;
+            found.Add(((info.Flags & 1) != 0, info.Monitor,
+                new Display(new PixelRect(w.Left, w.Top, w.Right - w.Left, w.Bottom - w.Top), (int)dpi)));
+            return true;
+        }, 0);
+        return found.OrderByDescending(d => d.Main).ThenBy(d => d.Bounds.Left).ThenBy(d => d.Bounds.Top)
+            .Select(d => d.Display).ToList();
+    }
 }
+
+/// <summary>A display: its area without the taskbar, and its DPI (96 = 100 %).</summary>
+internal readonly record struct Display(PixelRect Work, int Dpi);

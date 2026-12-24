@@ -21,7 +21,8 @@ internal sealed record DesktopLayer(string Kind, IntPtr Parent, IntPtr Icons, In
         var progman = Native.FindWindow("Progman", null);
         if (progman == IntPtr.Zero) return null; // Explorer is not running (yet)
 
-        Native.SendMessageTimeout(progman, 0x052C, 0xD, 0x1, 0, 1000, out _);
+        if (Native.FindWindowEx(progman, IntPtr.Zero, "WorkerW", null) == IntPtr.Zero)
+            Native.SendMessageTimeout(progman, 0x052C, 0xD, 0x1, 0, 1000, out _);
 
         var icons = Native.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
         if (icons != IntPtr.Zero)

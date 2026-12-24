@@ -1,10 +1,43 @@
-# Gklets for Windows – prototype
+# Gklets for Windows
 
-Shell output on the Windows desktop, behind the icons. This is the first technical prototype of a Windows version of [Gklets](https://github.com/monsterminister/gklets). It answers one question only: can a Gklet reliably sit **between the wallpaper and the desktop icons** on Windows 11?
+Shell output on the Windows desktop, behind the icons – the Windows counterpart of [Gklets for macOS](https://github.com/monsterminister/gklets). Every **Gklet** is a small desktop widget that shows the output of a PowerShell command and refreshes it at the interval you choose. No web views, no dependencies.
 
-**Yes** – tested on Windows 11 26H2 (build 26300, ARM64, in a Parallels VM). It shows a single Gklet with the output of a PowerShell command; there is no config file, tray icon or edit mode yet.
+**Early development version.** Stage 1 is done: config file, any number of Gklets, nine anchor points. There is no tray icon, edit mode, peek or installer yet.
 
-## How it works
+## What works
+
+- **Behind the desktop icons** – Gklets sit between wallpaper and icons, clicks go through to the desktop
+- **One config file** – `%APPDATA%\Gklets\config.json`, JSON with comments, created with examples on first start. Changes are applied about 2 seconds after saving; mistakes are reported on the desktop while the last working configuration keeps running
+- **Nine anchor points** – a Gklet keeps its place when the resolution changes
+- **Quick refreshes** – one invisible PowerShell process runs all commands, a refresh takes some 20–80 ms instead of a second
+
+The fields of a Gklet are described at the top of [`Defaults/config.json`](Defaults/config.json). They have the same names and meaning as on the Mac. Not supported yet: `type`/`path` (pictures), `onClick`, `aboveIcons`, `autoSize`, ANSI colors, and all peek settings; these fields are ignored.
+
+### How commands run
+
+- Up to four commands run at the same time, each with its own variables. Environment variables (`$env:…`) are shared by all.
+- Commands start in your user folder. They cannot ask for input.
+- Commands that exceed their `timeout` are stopped, including programs they started. If a command cannot be stopped, the PowerShell process is replaced.
+- Errors and `Write-Host` are shown, too.
+
+## Build
+
+Needs the .NET 10 SDK; builds on macOS, Linux and Windows.
+
+```
+./build.sh              # dist/win-x64 and dist/win-arm64, self-contained
+./build.sh win-arm64    # only one of them
+./test.sh               # tests for everything that does not need Windows
+```
+
+## Run
+
+```
+Gklets.exe [--config FOLDER] [--log FILE]
+Gklets.exe --quit
+```
+
+## How it gets behind the icons
 
 1. Send the undocumented message `0x052C` to Explorer's `Progman` window. Explorer then keeps the wallpaper in a window of its own.
 2. Create a child window of `Progman`, directly behind the icons:
@@ -12,7 +45,7 @@ Shell output on the Windows desktop, behind the icons. This is the first technic
    ```
    Progman
    ├─ SHELLDLL_DefView   icons
-   ├─ Gklet              our window
+   ├─ Gklet, Gklet, …    our windows
    └─ WorkerW            wallpaper
    ```
 3. Draw the text with WPF into a bitmap and show it with **DirectComposition**.
@@ -29,52 +62,37 @@ Step 3 is the catch. The window has to be transparent per pixel, and the usual w
 
 Windows versions that keep the icons in a separate top-level `WorkerW` ("classic" in `DesktopLayer.cs`) are handled in the code, but **not tested**.
 
-## Test results
+## Tested
+
+On Windows 11 26H2 (build 26300, ARM64) in a Parallels VM:
 
 | Test | Result |
 |---|---|
-| Icons and their labels above the Gklet, clicks go to the desktop | works |
-| Not in the taskbar, not in Alt+Tab | works |
-| Win+D, twice | stays in place |
-| Explorer killed and restarted | back after 1.4 s, found by the 2 s watchdog |
-| Other wallpaper, no wallpaper | stays in place |
-| Resolution 1920×1200, 1280×800 and back | follows its screen edge |
-| Frozen Gklets process | desktop stays responsive |
-| Killed Gklets process | window disappears, nothing left behind |
-| Command timeout, no console window, single instance | works |
+| Icons above Gklets, clicks go to the desktop, not in taskbar or Alt+Tab | works (prototype) |
+| Win+D, other or no wallpaper, other resolutions | works (prototype) |
+| Frozen Gklets process | desktop stays responsive (prototype) |
+| Nine anchor points, live changes, broken or deleted config | works |
+| Explorer killed and restarted | all Gklets come back by themselves |
+| Timeout, commands that cannot be stopped, killed PowerShell process | works |
+| Gklets killed | windows and PowerShell process disappear |
 | x64 build | works (emulated on ARM64; not tested on a real x64 PC) |
-| Changing the DPI scaling | **not tested** |
-| Several monitors | **not tested** |
+| Changing the DPI scaling, several monitors | **not tested** |
+| Running for days | **not tested** |
 
-Cost: 0.8 % of one core, 27 MB private memory. The expensive part is starting PowerShell for every refresh: about 1 s, and 1.5 s of CPU time per call.
-
-## Build
-
-Needs the .NET 10 SDK; builds on macOS, Linux and Windows.
-
-```
-./build.sh              # dist/win-x64 and dist/win-arm64, self-contained
-./build.sh win-arm64    # only one of them
-```
-
-## Run
-
-```
-Gklets.exe [--command PS] [--interval S] [--timeout S] [--rect X,Y,W,H] [--log FILE]
-Gklets.exe --quit
-```
-
-Negative `X`/`Y` count from the right/bottom edge of the work area.
+Cost of the four example Gklets: about 2.3 % of one core and 170 MB private memory, 130 MB of it PowerShell.
 
 ## Source
 
 | File | Purpose |
 |---|---|
-| `Program.cs` | start, options, watchdog, refresh loop |
-| `DesktopLayer.cs` | finds the place between wallpaper and icons |
-| `Gklet.cs` | the window: position, drawing, self-repair |
+| `Program.cs` | start, options, Windows messages |
+| `Controller.cs` | loads and watches the config, manages the Gklets |
+| `Config.cs`, `Anchor.cs` | config format, positions (tested by `test.sh`) |
+| `Gklet.cs` | one Gklet: window, refresh, self-repair |
+| `TextRenderer.cs` | draws the text |
 | `CompositionSurface.cs` | shows a transparent bitmap with DirectComposition |
-| `CommandRunner.cs` | PowerShell in the background, with timeout |
+| `DesktopLayer.cs` | finds the place between wallpaper and icons |
+| `ShellHost.cs`, `ShellHost.ps1` | the PowerShell process behind all commands |
 | `Native.cs` | Win32 declarations |
 
 ## License

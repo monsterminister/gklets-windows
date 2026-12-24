@@ -1,0 +1,131 @@
+// ═════════════════════════════════════════════════════════════════════════════
+//  Gklets configuration
+// ═════════════════════════════════════════════════════════════════════════════
+//
+//  This file controls everything Gklets shows on your desktop.
+//
+//  Good to know
+//  • Changes are applied automatically about 2 seconds after you save.
+//  • The format is JSON with comments: everything after "//" is a comment, and a
+//    comma after the last item of a list is fine.
+//  • In JSON, write \\ for a backslash and \" for a quotation mark.
+//  • If the file contains a mistake, Gklets shows an error message on the desktop
+//    and keeps running with the last working configuration.
+//
+{
+  // ── Commands ──
+
+  // The shell that runs the commands of all Gklets: "powershell.exe" (part of
+  // Windows) or "pwsh.exe" (PowerShell 7, if installed). It is started once and
+  // stays open in the background, so refreshing a Gklet is quick.
+  "shell": "powershell.exe",
+
+  // ── Gklets ──
+  //
+  //  Each entry between { and } is one Gklet; entries are separated by commas.
+  //  To turn a Gklet off, set "enabled": false.
+  //
+  //  The smallest possible entry:
+  //    { "name": "host", "command": "hostname", "interval": 0,
+  //      "anchor": "center", "x": 0, "y": 0, "width": 300, "height": 30 }
+  //
+  //  Fields of a Gklet – only x, y, width and height are required
+  //
+  //  What it shows
+  //    name          name of the Gklet
+  //    command       PowerShell command; its output is shown
+  //    interval      seconds between refreshes, 0 = only once         (default 10)
+  //    timeout       seconds before a slow command is stopped          (default 10)
+  //    enabled       false = switched off
+  //
+  //  Where it sits
+  //    anchor        the screen point it sticks to: topLeft, top, topRight, left,
+  //                  center, right, bottomLeft, bottom, bottomRight
+  //    x, y          distance from the anchor's edges (for the middle: offset from
+  //                  the center); the taskbar is left out
+  //    width, height size; all measures follow the scaling set in Windows
+  //    screen        display number, 0 = main display, then from left to right
+  //
+  //  How it looks
+  //    font          "mono" (default), "system" or a font name such as "Consolas"
+  //    fontSize      text size, e.g. 13
+  //    fontWeight    "ultralight", "thin", "light", "regular", "medium",
+  //                  "semibold", "bold", "heavy", "black"
+  //    color         text color "#RRGGBB" or "#RRGGBBAA" (AA = opacity) (default white)
+  //    background    background color, same format              (default transparent)
+  //    align         text alignment: "left", "center", "right"
+  //    shadow        true = soft shadow behind the text
+  //    cornerRadius  rounded corners
+  //    padding       inner margin
+  //    lineStyles    a style per output line, e.g.
+  //                  [{ "fontSize": 96 }, { "fontSize": 22, "color": "#FFFFFFCC" }]
+  //                  – each may set font, fontSize, fontWeight, color and
+  //                  spaceBefore (extra space above the line); the last repeats
+  //
+  "gklets": [
+    // ── Gklet: clock – time and date
+    {
+      "name": "clock",
+      "command": "Get-Date -Format 'HH:mm'; Get-Date -Format 'dddd, d. MMMM yyyy'",
+      "interval": 5,
+      "anchor": "top",
+      "x": 0,
+      "y": 10,
+      "width": 640,
+      "height": 180,
+      "font": "system",
+      "color": "#FFFFFFEE",
+      "align": "center",
+      "shadow": true,
+      "lineStyles": [   // one style per output line: time, date
+        { "fontSize": 96, "fontWeight": "thin" },
+        { "fontSize": 22, "fontWeight": "light", "color": "#FFFFFFCC" }
+      ]
+    },
+    // ── Gklet: system – computer, memory and uptime
+    {
+      "name": "system",
+      "command": "$o = Get-CimInstance Win32_OperatingSystem; $up = (Get-Date) - $o.LastBootUpTime; \"$env:COMPUTERNAME\"; 'Memory  {0:n1} of {1:n1} GB free' -f ($o.FreePhysicalMemory / 1MB), ($o.TotalVisibleMemorySize / 1MB); 'Uptime  {0} d {1} h {2} min' -f $up.Days, $up.Hours, $up.Minutes",
+      "interval": 10,
+      "anchor": "topRight",
+      "x": 24,
+      "y": 24,
+      "width": 300,
+      "height": 80,
+      "color": "#FFFFFFCC",
+      "background": "#00000055",
+      "cornerRadius": 10,
+      "padding": 10
+    },
+    // ── Gklet: disks – free space on all local drives
+    {
+      "name": "disks",
+      "command": "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { '{0}  {1,6:n0} of {2:n0} GB free' -f $_.DeviceID, ($_.FreeSpace / 1GB), ($_.Size / 1GB) }",
+      "interval": 60,
+      "anchor": "bottomRight",
+      "x": 24,
+      "y": 24,
+      "width": 300,
+      "height": 60,
+      "color": "#FFFFFFCC",
+      "background": "#00000055",
+      "cornerRadius": 10,
+      "padding": 10
+    },
+    // ── Gklet: top memory – apps using the most memory
+    {
+      "name": "top memory",
+      "command": "Get-Process | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ N = $_.Name; M = ($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB } } | Sort-Object M -Descending | Select-Object -First 6 | ForEach-Object { '{0,6:n0} MB  {1}' -f $_.M, $_.N }",
+      "interval": 10,
+      "anchor": "bottomLeft",
+      "x": 24,
+      "y": 24,
+      "width": 300,
+      "height": 125,
+      "color": "#FFFFFFCC",
+      "background": "#00000055",
+      "cornerRadius": 10,
+      "padding": 10
+    }
+  ]
+}

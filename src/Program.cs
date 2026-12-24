@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -6,24 +6,18 @@ using System.Windows.Threading;
 namespace Gklets;
 
 /// <summary>
-/// Prototype: one Gklet behind the desktop icons.
-///   Gklets.exe [--command PS] [--interval S] [--timeout S] [--rect X,Y,W,H] [--log FILE]
+///   Gklets.exe [--config FOLDER] [--log FILE]
 ///   Gklets.exe --quit
 /// </summary>
 internal static class Program
 {
-    private const string DefaultCommand =
-        "Get-Date -Format 'HH:mm:ss'; Get-Date -Format 'dddd, d MMMM yyyy'; " +
-        "$o = Get-CimInstance Win32_OperatingSystem; " +
-        "'RAM free: {0:n1} of {1:n1} GB' -f ($o.FreePhysicalMemory/1MB), ($o.TotalVisibleMemorySize/1MB)";
-
     [STAThread]
     private static int Main(string[] args)
     {
-        string Option(string name, string fallback)
+        string? Option(string name)
         {
             var i = Array.IndexOf(args, "--" + name);
-            return i >= 0 && i + 1 < args.Length ? args[i + 1] : fallback;
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         }
 
         using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Gklets.Quit");
@@ -34,15 +28,13 @@ internal static class Program
         if (!first) return 1;
         quit.Reset();
 
-        Log.File = Option("log", "") is { Length: > 0 } file ? file : null;
-        var command = Option("command", DefaultCommand);
-        var interval = TimeSpan.FromSeconds(double.Parse(Option("interval", "5"), CultureInfo.InvariantCulture));
-        var timeout = TimeSpan.FromSeconds(double.Parse(Option("timeout", "10"), CultureInfo.InvariantCulture));
-        var r = Option("rect", "-24,24,380,110").Split(',').Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+        Log.File = Option("log");
+        var folder = Option("config")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Gklets");
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, e) => { Log.Write($"unhandled: {e.Exception}"); e.Handled = true; };
-        var gklet = new Gklet(new Placement(r[0], r[1], r[2], r[3]));
+        using var controller = new Controller(Path.GetFullPath(folder));
 
         // Invisible top-level window: child windows do not get the broadcasts we need.
         var taskbarCreated = (int)Native.RegisterWindowMessage("TaskbarCreated");
@@ -62,31 +54,18 @@ internal static class Program
             if (reason != null)
             {
                 Log.Write($"message {reason}");
-                app.Dispatcher.BeginInvoke(() => gklet.Ensure(reason), DispatcherPriority.Background);
+                app.Dispatcher.BeginInvoke(() => controller.Check(reason), DispatcherPriority.Background);
             }
             return IntPtr.Zero;
         });
 
-        // Safety net: a few cheap window queries every 2 s catch everything that comes without a message.
+        // Picks up changes in config.json, and everything on the desktop that comes without a message.
         var watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        watchdog.Tick += (_, _) => gklet.Ensure("watchdog");
-        watchdog.Start();
-
-        async void Loop()
-        {
-            while (true)
-            {
-                var started = Environment.TickCount64;
-                gklet.Content = await Task.Run(() => CommandRunner.RunAsync(command, timeout));
-                Log.Write($"command took {Environment.TickCount64 - started} ms, {gklet.Content.Length} characters");
-                await Task.Delay(interval);
-            }
-        }
+        watchdog.Tick += (_, _) => controller.Check("watchdog");
 
         ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => app.Dispatcher.BeginInvoke(app.Shutdown), null, -1, true);
-        app.Startup += (_, _) => { Log.Write("start"); gklet.Ensure("start"); Loop(); };
+        app.Startup += (_, _) => { Log.Write("start"); controller.Start(); watchdog.Start(); };
         app.Run();
-        gklet.Close();
         Log.Write("quit");
         return 0;
     }
