@@ -76,8 +76,10 @@ On Windows 11 26H2 (build 26300, ARM64) in a Parallels VM:
 | Timeout, commands that cannot be stopped, killed PowerShell process | works |
 | Gklets killed | windows and PowerShell process disappear |
 | x64 build | works (emulated on ARM64; not tested on a real x64 PC) |
-| Changing the DPI scaling, several monitors | **not tested** |
-| Running for days | **not tested** |
+| 2940×1846 and 5120×2880 at 200 % scaling | works |
+| Switching to another display size while running | works |
+| Other scaling than 200 %, several monitors | **not tested** (Parallels controls the scaling of the VM) |
+| Running for days | **not tested** (stable for 26 minutes) |
 
 Cost of the four example Gklets: about 2.3 % of one core and 170 MB private memory, 130 MB of it PowerShell.
 
