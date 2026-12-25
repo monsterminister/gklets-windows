@@ -148,6 +148,14 @@ internal static class Native
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
     private static extern int AssocQueryString(int flags, int what, string extension, string? verb, IntPtr result, ref int length);
 
+    public static void Message(string title, string text) => MessageBox(0, text, title, 0x50040); // OK, information, in front of everything
+    public static bool Ask(string title, string text) => MessageBox(0, text, title, 0x50044) == 6; // Yes, No
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBox(IntPtr owner, string text, string title, int flags);
+
+    [DllImport("user32.dll")] public static extern bool EndMenu();
+
     public static bool HasAppFor(string extension)
     {
         const int ignoreUnknown = 0x400, executable = 2;

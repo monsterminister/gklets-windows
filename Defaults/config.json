@@ -43,6 +43,12 @@
   // (AA = strength: 00 = none … FF = windows completely covered).
   "peekColor": "#101418B8",
 
+  // ── Updates ──
+
+  // Ask GitHub once a day whether there is a new version. Nothing is installed
+  // by itself; you get a notification and an entry in the menu.
+  "checkForUpdates": true,
+
   // ── Gklets ──
   //
   //  Each entry between { and } is one Gklet; entries are separated by commas.

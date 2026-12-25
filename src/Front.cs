@@ -24,6 +24,9 @@ internal sealed class Front(Controller controller, TrayIcon tray, IntPtr owner) 
         if (Peeking) EndPeek(); else StartPeek(hold: false);
     }
 
+    /// <summary>Peek as with a tap; again while shown: longer.</summary>
+    public void Show() => StartPeek(hold: false);
+
     private void StartPeek(bool hold)
     {
         if (Editing || controller.Gklets.Count == 0) return;

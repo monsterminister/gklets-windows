@@ -52,6 +52,7 @@ internal sealed record AppConfig
     public string PeekHotkey { get; init; } = "ctrl+alt+win+space"; // "" = none
     public double PeekSeconds { get; init; } = 2;
     public string? PeekColor { get; init; }                         // laid over the windows, #RRGGBBAA
+    public bool CheckForUpdates { get; init; } = true;
     public required IReadOnlyList<GkletConfig> Gklets { get; init; }
 
     private static readonly JsonSerializerOptions Options = new()

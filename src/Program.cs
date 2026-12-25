@@ -6,7 +6,7 @@ using System.Windows.Threading;
 namespace Gklets;
 
 /// <summary>
-///   Gklets.exe [--config FOLDER] [--log FILE]
+///   Gklets.exe [--config FOLDER] [--log FILE] [--updates ADDRESS]
 ///   Gklets.exe --quit
 /// </summary>
 internal static class Program
@@ -25,8 +25,10 @@ internal static class Program
 
         // One instance per user session.
         using var mutex = new Mutex(true, @"Local\Gklets.Instance", out var first);
-        if (!first) return 1;
+        using var again = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Gklets.Again");
+        if (!first) { again.Set(); return 1; }
         quit.Reset();
+        again.Reset();
 
         Log.File = Option("log");
         var folder = Option("config")
@@ -43,7 +45,7 @@ internal static class Program
             Width = 0,
             Height = 0,
         });
-        using var controller = new Controller(Path.GetFullPath(folder), listener.Handle);
+        using var controller = new Controller(Path.GetFullPath(folder), listener.Handle, Option("updates") ?? Release.Latest);
         listener.AddHook((IntPtr _, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
         {
             if (msg == TrayIcon.Message) { controller.OnTray(wParam, lParam); handled = true; return 0; }
@@ -66,7 +68,14 @@ internal static class Program
         var watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         watchdog.Tick += (_, _) => controller.Check("watchdog");
 
-        ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => app.Dispatcher.BeginInvoke(app.Shutdown), null, -1, true);
+        ThreadPool.RegisterWaitForSingleObject(quit, (_, _) =>
+        {
+            app.Dispatcher.BeginInvoke(() => { Native.EndMenu(); app.Shutdown(); }); // an open menu would keep us running
+            Thread.Sleep(3000);
+            Log.Write("quit: forced"); // for example with an open message box
+            Environment.Exit(0);
+        }, null, -1, true);
+        ThreadPool.RegisterWaitForSingleObject(again, (_, _) => app.Dispatcher.BeginInvoke(controller.OnStartedAgain), null, -1, false);
         app.Startup += (_, _) => { Log.Write("start"); controller.Start(); watchdog.Start(); };
         app.Run();
         Log.Write("quit");

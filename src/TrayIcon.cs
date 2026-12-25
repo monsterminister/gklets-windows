@@ -13,13 +13,14 @@ internal sealed class TrayIcon : IDisposable
 
     private const int NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4;
     private const int NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4, NIF_INFO = 0x10, NIF_SHOWTIP = 0x80;
-    private const int NIN_SELECT = 0x400, NIN_KEYSELECT = 0x401, WM_CONTEXTMENU = 0x7B;
+    private const int NIN_SELECT = 0x400, NIN_KEYSELECT = 0x401, NIN_BALLOONUSERCLICK = 0x405, WM_CONTEXTMENU = 0x7B;
 
     private readonly IntPtr _owner;
     private IntPtr _icon;
     private bool _filled;
     private (bool Light, bool Filled, int Size)? _drawn;
     private string _tip = "Gklets";
+    private Action? _notificationClicked;
 
     /// <summary>Left click, or Enter on the icon.</summary>
     public Action? Clicked;
@@ -55,14 +56,15 @@ internal sealed class TrayIcon : IDisposable
         if (UpdateIcon()) Modify(NIF_ICON);
     }
 
-    /// <summary>Shows a notification.</summary>
-    public void Notify(string title, string text)
+    /// <summary>Shows a notification: a warning, or good news if there is something to do on a click.</summary>
+    public void Notify(string title, string text, Action? clicked = null)
     {
+        _notificationClicked = clicked;
         Log.Write($"notify: {title}: {text.ReplaceLineEndings("|")}");
         var data = Data(NIF_INFO);
         data.InfoTitle = Cut(title, 63);
         data.Info = Cut(text, 255);
-        data.InfoFlags = 2; // warning
+        data.InfoFlags = clicked == null ? 2 : 1; // warning, information
         Shell_NotifyIcon(NIM_MODIFY, ref data);
     }
 
@@ -71,6 +73,7 @@ internal sealed class TrayIcon : IDisposable
         switch ((int)(lParam & 0xFFFF))
         {
             case NIN_SELECT or NIN_KEYSELECT: Clicked?.Invoke(); break;
+            case NIN_BALLOONUSERCLICK: _notificationClicked?.Invoke(); break;
             case WM_CONTEXTMENU: MenuRequested?.Invoke((short)(wParam & 0xFFFF), (short)(wParam >> 16 & 0xFFFF)); break;
         }
     }

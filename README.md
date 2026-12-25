@@ -2,7 +2,7 @@
 
 Shell output on the Windows desktop, behind the icons – the Windows counterpart of [Gklets for macOS](https://github.com/monsterminister/gklets). Every **Gklet** is a small desktop widget that shows the output of a PowerShell command and refreshes it at the interval you choose. No web views, no dependencies.
 
-**Early development version.** Stages 1 to 3 are done: config file, tray icon, peek, edit mode, templates, scripts and pictures. An installer, start at login and an update notice are still missing.
+**Early development version.** All planned stages are done, but there is no public release yet, the files are not signed, and it has not been tested on a real x64 PC.
 
 ## What works
 
@@ -16,17 +16,38 @@ Shell output on the Windows desktop, behind the icons – the Windows counterpar
 - **Pictures** – a file or a web address, such as a webcam or the live view of the Earth
 - **Size follows output** – a Gklet can grow and shrink with its text; its anchored edge stays in place
 - **ANSI colors** – 16, 256 and RGB colors, bold, dim, italic, underlined, inverse
+- **Start with Windows** – a switch in the menu, also offered by the installer
+- **Update notice** – asks GitHub once a day for a newer release and tells you. Nothing is downloaded or installed by itself; `"checkForUpdates": false` in `config.json` turns it off
 - **Quick refreshes** – one invisible PowerShell process runs all commands, a refresh takes some 20–80 ms instead of a second
 
 The fields of a Gklet are described at the top of [`Defaults/config.json`](Defaults/config.json). They have the same names and meaning as on the Mac. Not supported yet: `onClick`, `aboveIcons`, `peekVeil` and `peekBackground`; these fields are ignored. Emoji are drawn in one color.
 
 Windows hides new tray icons: click the arrow next to the clock and drag the Gklets icon (a little window with `>_`) onto the taskbar to keep it visible.
 
+## Install
+
+`Gklets-Setup-VERSION-x64.exe` is for normal PCs, `…-arm64.exe` for ARM PCs. It installs for your user account only, without administrator rights. To update, run the new installer; it closes and replaces the running version. Your Gklets and settings in `%APPDATA%\Gklets` stay, and the uninstaller asks before it deletes them.
+
+The files are not signed yet, so Windows warns about an unknown publisher: "More info" → "Run anyway".
+
+For several PCs, without any window:
+
+```
+Gklets-Setup-VERSION-x64.exe /S /AUTOSTART
+"%LOCALAPPDATA%\Programs\Gklets\Uninstall.exe" /S
+```
+
+`/AUTOSTART` turns on "Start with Windows". Run it as the user, not as SYSTEM. Exit code 0 means done, 2 not possible. The silent uninstaller keeps the settings.
+
+There is also a ZIP that runs without installation: unpack it and start `Gklets.exe`.
+
+## Details
+
 ### Scripts
 
 On first start, Gklets puts five PowerShell scripts into `%APPDATA%\Gklets\scripts`: `clock.ps1`, `weather.ps1`, `calendar.ps1`, `sysinfo.ps1` and `now-playing.ps1`. Each lists its variants at the top, for example week numbers and Austrian public holidays in the calendar. Your changes stay: Gklets only adds files that are missing.
 
-Two scripts use the internet: `weather.ps1` asks wttr.in for the weather (the place is set at the top, "Wien" by default), `sysinfo.ps1` asks api.ipify.org for your external IP address.
+Besides the update notice, two scripts use the internet: `weather.ps1` asks wttr.in for the weather (the place is set at the top, "Wien" by default), `sysinfo.ps1` asks api.ipify.org for your external IP address.
 
 If you edit a script with special characters, save it as "UTF-8 with BOM"; Windows PowerShell misreads it otherwise.
 
@@ -45,14 +66,17 @@ Needs the .NET 10 SDK; builds on macOS, Linux and Windows.
 ./build.sh              # dist/win-x64 and dist/win-arm64, self-contained
 ./build.sh win-arm64    # only one of them
 ./test.sh               # tests for everything that does not need Windows
+./release.sh            # installers, ZIPs and checksums in dist/release (needs makensis: brew install makensis)
 ```
 
 ## Run
 
 ```
-Gklets.exe [--config FOLDER] [--log FILE]
+Gklets.exe [--config FOLDER] [--log FILE] [--updates ADDRESS]
 Gklets.exe --quit
 ```
+
+`--updates` asks another address than GitHub for new releases, for testing. Starting Gklets a second time shows the running Gklets for a moment.
 
 ## How it gets behind the icons
 
@@ -106,6 +130,10 @@ On Windows 11 26H2 (build 26300, ARM64) in a Parallels VM:
 | New Gklet dialog: template, own command, invalid interval | works |
 | Pictures: file, web, 6000×4000, rotated phone photo; broken, missing, 404, no connection | works, or shows the reason |
 | Size follows output: growing, shrinking, dragging, switching off and on | works |
+| Installer: new, update while running, locked files, silent, uninstall, x64 version on ARM | works, settings stay |
+| Start with Windows, also after it was switched off in Task Manager | the entry is right (**not tested** with a real sign-in) |
+| Update notice: new version, same version, no release, switched off | works (with a test server) |
+| Quitting while a menu or a message is open | works |
 | x64 build, including peek, edit mode and dialog | works (emulated on ARM64; not tested on a real x64 PC) |
 | 2940×1846 and 5120×2880 at 200 % scaling | works |
 | Switching to another display size while running | works |
@@ -131,6 +159,8 @@ Cost of the four default Gklets: about 2.4 % of one core and 200 MB private memo
 | `FrontWindow.cs` | the windows in front of everything |
 | `PositionPanel.cs` | the panel in edit mode |
 | `TrayIcon.cs` | icon, menu, notifications |
+| `Updates.cs`, `Release.cs` | update notice (`Release.cs` tested by `test.sh`) |
+| `Autostart.cs` | "Start with Windows" |
 | `HotKeySpec.cs` | reads the keyboard shortcut (tested by `test.sh`) |
 | `TextRenderer.cs` | draws the text |
 | `CompositionSurface.cs` | shows a transparent bitmap with DirectComposition |
@@ -139,6 +169,8 @@ Cost of the four default Gklets: about 2.4 % of one core and 200 MB private memo
 | `Native.cs` | Win32 declarations |
 
 `Defaults/` holds the default config with all templates, the scripts and the sample picture. To add a template, add an entry to `Defaults/config.json`.
+
+`setup.nsi` is the installer script. The version number is in `src/Gklets.csproj`; `release.sh` uses it everywhere.
 
 ## License
 

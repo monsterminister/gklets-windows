@@ -11,6 +11,7 @@ internal sealed class Controller : IDisposable
     private readonly string _folder, _file;
     private readonly TrayIcon _tray;
     private readonly Front _front;
+    private readonly Updates _updates;
     private readonly List<Gklet> _gklets = [];
     private ShellHost? _shell;
     private Gklet? _message;
@@ -20,12 +21,14 @@ internal sealed class Controller : IDisposable
     public IReadOnlyList<Gklet> Gklets => _gklets;
 
     /// <param name="owner">Window that receives the messages of tray icon and shortcut.</param>
-    public Controller(string folder, IntPtr owner)
+    /// <param name="updates">Address that is asked for new releases.</param>
+    public Controller(string folder, IntPtr owner, string updates)
     {
         _folder = folder;
         _file = Path.Combine(folder, "config.json");
         _tray = new TrayIcon(owner);
         _front = new Front(this, _tray, owner);
+        _updates = new Updates(_tray, () => Config?.CheckForUpdates ?? false, updates);
         _tray.Clicked = () =>
         {
             if (!_front.Editing) { _front.TogglePeek(); return; }
@@ -96,6 +99,8 @@ internal sealed class Controller : IDisposable
     public void OnTray(IntPtr wParam, IntPtr lParam) => _tray.OnMessage(wParam, lParam);
     public void OnHotKey() => _front.HotKeyPressed();
     public void OnTaskbarCreated() => _tray.Add();
+    /// <summary>Gklets was started again: show that it is already running.</summary>
+    public void OnStartedAgain() => _front.Show();
 
     // ── Config ──
 
@@ -264,7 +269,9 @@ internal sealed class Controller : IDisposable
     private void ShowMenu(int x, int y)
     {
         _front.EndPeek();
-        var items = new List<TrayIcon.Item> { new("Edit Mode", _front.ToggleEditing, _front.Editing), new(null), new("Gklets") };
+        var items = new List<TrayIcon.Item>();
+        if (_updates.Available is { } release) items.AddRange([new($"Gklets {release.Version} is available …", _updates.OpenPage), new(null)]);
+        items.AddRange([new("Edit Mode", _front.ToggleEditing, _front.Editing), new(null), new("Gklets")]);
         var shown = Config;
         for (var i = 0; i < (shown?.Gklets.Count ?? 0); i++)
         {
@@ -276,9 +283,21 @@ internal sealed class Controller : IDisposable
         }
         items.Add(new TrayIcon.Item(null));
         items.Add(new TrayIcon.Item("Edit config.json …", () => { _front.StopEditing(); OpenConfig(); }));
+        var autostart = Autostart.Enabled;
+        items.Add(new TrayIcon.Item("Start with Windows", () => SetAutostart(!autostart), autostart));
+        items.Add(new TrayIcon.Item("Check for Updates …", () => { _front.StopEditing(); _updates.Check(manual: true); }));
         items.Add(new TrayIcon.Item(null));
         items.Add(new TrayIcon.Item("Quit Gklets", System.Windows.Application.Current.Shutdown));
         _tray.ShowMenu(x, y, items);
+    }
+
+    private void SetAutostart(bool on)
+    {
+        try { Autostart.Enabled = on; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) // for example a school PC
+        {
+            _tray.Notify("Start with Windows could not be changed", e.Message);
+        }
     }
 
     /// <summary>Shows a problem on the desktop; the Gklets of the last working config keep running.</summary>
@@ -306,6 +325,7 @@ internal sealed class Controller : IDisposable
 
     public void Dispose()
     {
+        _updates.Dispose();
         _front.Dispose();
         Clear();
         ShowMessage(null);

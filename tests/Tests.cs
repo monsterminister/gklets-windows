@@ -36,6 +36,19 @@ Equal("unknown anchor", true, Error($"{{ \"gklets\": [ {{ \"name\": \"a\", \"anc
 Equal("negative size", true, Error("{ \"gklets\": [ { \"x\": 1, \"y\": 2, \"width\": -3, \"height\": 4 } ] }").Contains("width"));
 Equal("line style null", "no error", Error($"{{ \"gklets\": [ {{ \"lineStyles\": [ null ], {Box} }} ] }}"));
 
+// ── Updates ──
+const string Repo = "https://github.com/monsterminister/gklets-windows/releases/";
+Equal("release", new Release("1.2.0", Repo + "tag/v1.2.0"), Release.Parse($$"""{ "tag_name": "v1.2.0", "html_url": "{{Repo}}tag/v1.2.0" }"""));
+Equal("release: other address", new Release("1.2", Repo + "latest"), Release.Parse("""{ "tag_name": "1.2", "html_url": "https://example.org/x.exe" }"""));
+Equal("release: not found", null, Release.Parse("""{ "message": "Not Found", "status": "404" }"""));
+Equal("release: no JSON", null, Release.Parse("<html>"));
+Equal("release: other JSON", null, Release.Parse("[1]"));
+Equal("release: strange tag", null, Release.Parse("""{ "tag_name": "beta" }"""));
+foreach (var (newer, older) in new[] { ("1.0.1", "1.0"), ("1.10", "1.9"), ("2.0", "1.9.9"), ("0.4.1", "0.4.0") })
+    Equal($"{newer} is newer than {older}", (true, false), (Release.IsNewer(newer, older), Release.IsNewer(older, newer)));
+Equal("1.0 and 1.0.0", false, Release.IsNewer("1.0.0", "1.0"));
+Equal("updates: default", true, AppConfig.Parse("{ \"gklets\": [] }").CheckForUpdates);
+
 // ── Colors ──
 Equal("color", ((byte)0x12, (byte)0x34, (byte)0x56, (byte)255), ColorCode.Parse("#123456", default));
 Equal("color with opacity", ((byte)255, (byte)255, (byte)255, (byte)0xCC), ColorCode.Parse("#FFFFFFCC", default));
