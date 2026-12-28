@@ -2,9 +2,9 @@
 
 Shell output on the Windows desktop, behind the icons – the Windows counterpart of [Gklets for macOS](https://github.com/monsterminister/gklets). Every **Gklet** is a small desktop widget that shows the output of a PowerShell command and refreshes it at the interval you choose. No web views, no dependencies.
 
-🧰 [More projects by Martin Schenk](https://monsterminister.github.io/)
+⬇️ [Download](https://github.com/monsterminister/gklets-windows/releases/latest) · 🧰 [More projects by Martin Schenk](https://monsterminister.github.io/)
 
-**Early development version.** All planned stages are done, but there is no public release yet, the files are not signed, and it has only been tested briefly on one real PC.
+**Early version.** The files are not signed yet, and Gklets has been tested in a Windows 11 VM and only briefly on one real PC. Reports are welcome as [issues](https://github.com/monsterminister/gklets-windows/issues).
 
 ## What works
 
@@ -28,7 +28,7 @@ Windows hides new tray icons: click the arrow next to the clock and drag the Gkl
 
 ## Install
 
-`Gklets-Setup-VERSION-x64.exe` is for normal PCs, `…-arm64.exe` for ARM PCs. It installs for your user account only, without administrator rights. To update, run the new installer; it closes and replaces the running version. Your Gklets and settings in `%APPDATA%\Gklets` stay, and the uninstaller asks before it deletes them.
+Download the installer from the [latest release](https://github.com/monsterminister/gklets-windows/releases/latest). `Gklets-Setup-VERSION-x64.exe` is for normal PCs, `…-arm64.exe` for ARM PCs. It installs for your user account only, without administrator rights. To update, run the new installer; it closes and replaces the running version. Your Gklets and settings in `%APPDATA%\Gklets` stay, and the uninstaller asks before it deletes them.
 
 The files are not signed yet, so Windows warns about an unknown publisher: "More info" → "Run anyway".
 
