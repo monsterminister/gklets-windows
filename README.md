@@ -2,6 +2,8 @@
 
 Shell output on the Windows desktop, behind the icons – the Windows counterpart of [Gklets for macOS](https://github.com/monsterminister/gklets). Every **Gklet** is a small desktop widget that shows the output of a PowerShell command and refreshes it at the interval you choose. No web views, no dependencies.
 
+🧰 [More projects by Martin Schenk](https://monsterminister.github.io/)
+
 **Early development version.** All planned stages are done, but there is no public release yet, the files are not signed, and it has only been tested briefly on one real PC.
 
 ## What works
