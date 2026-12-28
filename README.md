@@ -2,7 +2,7 @@
 
 Shell output on the Windows desktop, behind the icons – the Windows counterpart of [Gklets for macOS](https://github.com/monsterminister/gklets). Every **Gklet** is a small desktop widget that shows the output of a PowerShell command and refreshes it at the interval you choose. No web views, no dependencies.
 
-**Early development version.** All planned stages are done, but there is no public release yet, the files are not signed, and it has not been tested on a real x64 PC.
+**Early development version.** All planned stages are done, but there is no public release yet, the files are not signed, and it has only been tested briefly on one real PC.
 
 ## What works
 
@@ -101,7 +101,7 @@ Step 3 is the catch. The window has to be transparent per pixel, and the usual w
 | `SetLayeredWindowAttributes` with a color key | visible, only fully transparent or fully opaque pixels |
 | DirectComposition | **visible, real transparency** |
 
-Windows versions that keep the icons in a separate top-level `WorkerW` ("classic" in `DesktopLayer.cs`) are handled in the code, but **not tested**.
+Windows versions that keep the icons in a separate top-level `WorkerW` ("classic" in `DesktopLayer.cs`) are handled, too; Windows 10 passed a short test.
 
 ## In front of the windows
 
@@ -134,11 +134,20 @@ On Windows 11 26H2 (build 26300, ARM64) in a Parallels VM:
 | Start with Windows, also after it was switched off in Task Manager | the entry is right (**not tested** with a real sign-in) |
 | Update notice: new version, same version, no release, switched off | works (with a test server) |
 | Quitting while a menu or a message is open | works |
-| x64 build, including peek, edit mode and dialog | works (emulated on ARM64; not tested on a real x64 PC) |
+| x64 build, including peek, edit mode and dialog | works (emulated on ARM64; real PC: see below) |
 | 2940×1846 and 5120×2880 at 200 % scaling | works |
 | Switching to another display size while running | works |
-| Other scaling than 200 %, several monitors (also dragging between them) | **not tested** (Parallels controls the scaling of the VM) |
+| Several monitors (also dragging between them) | **not tested** |
 | Running for days | **not tested** (stable for 26 minutes) |
+
+On a real x64 PC with Windows 10 Enterprise 2016 LTSB (build 14393), a short test:
+
+| Test | Result |
+|---|---|
+| Installer | works |
+| Gklets behind the icons, peek | works |
+| 100 % and 150 % scaling | works |
+| CPU load and "top cpu" | **no values**: this PC does not answer queries for performance counters; `sysinfo.ps1` leaves the line out |
 
 Cost of the four default Gklets: about 2.4 % of one core and 200 MB private memory, 160 MB of it PowerShell. The Windows service that answers WMI queries is not included.
 

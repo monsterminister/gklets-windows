@@ -63,15 +63,16 @@ $drive = New-Object IO.DriveInfo $env:SystemDrive
 # '     SSD : {0:n0} GB free of {1:n0} GB' -f ($drive.TotalFreeSpace / 1GB), ($drive.TotalSize / 1GB)
 
 # Battery – only if present, bold red below 20 %
-$battery = Get-CimInstance Win32_Battery | Select-Object -First 1
+$battery = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($battery) {
     $text = "$($battery.EstimatedChargeRemaining)%; " + $(if ($battery.BatteryStatus -eq 1) { 'discharging' } else { 'plugged in' })
     if ($battery.EstimatedChargeRemaining -lt 20) { $text = "$esc[1;31m$text$esc[0m" }
     " Battery : $text"
 }
 
-$load = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime
-"    Load : $load% on $env:NUMBER_OF_PROCESSORS cores"
+# CPU load – left out if the performance counters of this PC do not work
+$cpu = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction SilentlyContinue
+if ($cpu) { "    Load : $($cpu.PercentProcessorTime)% on $env:NUMBER_OF_PROCESSORS cores" }
 #  Variants:
 # "   Procs : $(@(Get-Process).Count) processes"
 
