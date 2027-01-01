@@ -37,7 +37,7 @@ Equal("negative size", true, Error("{ \"gklets\": [ { \"x\": 1, \"y\": 2, \"widt
 Equal("line style null", "no error", Error($"{{ \"gklets\": [ {{ \"lineStyles\": [ null ], {Box} }} ] }}"));
 
 // ── Updates ──
-const string Repo = "https://github.com/monsterminister/gklets-windows/releases/";
+const string Repo = "https://github.com/pixelziege/gklets-windows/releases/";
 Equal("release", new Release("1.2.0", Repo + "tag/v1.2.0"), Release.Parse($$"""{ "tag_name": "v1.2.0", "html_url": "{{Repo}}tag/v1.2.0" }"""));
 Equal("release: other address", new Release("1.2", Repo + "latest"), Release.Parse("""{ "tag_name": "1.2", "html_url": "https://example.org/x.exe" }"""));
 Equal("release: not found", null, Release.Parse("""{ "message": "Not Found", "status": "404" }"""));

@@ -162,7 +162,7 @@ Section
   WriteRegStr HKCU "${UNINSTALL}" "Publisher" "Martin Schenk"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\Gklets.exe"
   WriteRegStr HKCU "${UNINSTALL}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTALL}" "URLInfoAbout" "https://github.com/monsterminister/gklets-windows"
+  WriteRegStr HKCU "${UNINSTALL}" "URLInfoAbout" "https://github.com/pixelziege/gklets-windows"
   WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1

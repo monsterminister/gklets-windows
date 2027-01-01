@@ -5,8 +5,8 @@ namespace Gklets;
 /// <summary>A published version, as the GitHub API describes it.</summary>
 internal sealed record Release(string Version, string Page)
 {
-    public const string Latest = "https://api.github.com/repos/monsterminister/gklets-windows/releases/latest";
-    private const string Repository = "https://github.com/monsterminister/gklets-windows/";
+    public const string Latest = "https://api.github.com/repos/pixelziege/gklets-windows/releases/latest";
+    private const string Repository = "https://github.com/pixelziege/gklets-windows/";
 
     /// <summary>Reads the answer of the API; null if it is not a release.</summary>
     public static Release? Parse(string json)
